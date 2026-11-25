@@ -15,7 +15,9 @@ const userSchema = new mongoose.Schema({
   tasksAssigned:  { type: Number, default: 0 },
   leadsCreated:   { type: Number, default: 0 },
   lastLogin:      { type: Date },
-  userDeleted:    { type: Boolean, default: false }
+  userDeleted:    { type: Boolean, default: false },
+  resetPasswordTokenHash: { type: String, select: false },
+  resetPasswordExpiresAt: { type: Date, select: false }
 },{timestamps: true});
 
 // Hash password on create/update

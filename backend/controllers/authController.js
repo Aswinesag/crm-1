@@ -1,5 +1,7 @@
 const User = require('../models/User');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const sendEmail = require('../utils/sendEmail');
 
 // Generate JWT Token
 const generateToken = (id) => {
@@ -111,19 +113,27 @@ const getMe = async (req, res) => {
 // @access  Public
 const forgotPassword = async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const genericMessage = 'If an active account matches this email, a password-reset link has been sent.';
+    if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
+    const user = await User.findOne({ email, userDeleted: { $ne: true } }).select('+resetPasswordTokenHash +resetPasswordExpiresAt');
+    if (!user) return res.status(200).json({ success: true, message: genericMessage });
 
-    const user = await User.findOne({ email });
-
-    if (!user) {
-      return res.status(404).json({ message: 'No user found with this email' });
+    const token = crypto.randomBytes(32).toString('hex');
+    user.resetPasswordTokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    user.resetPasswordExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    await user.save({ validateBeforeSave: false });
+    const frontendBase = (process.env.FRONTEND_URL || String(process.env.API_URL || '').split(',')[0] || 'http://localhost:5173').replace(/\/$/, '');
+    const resetUrl = `${frontendBase}/reset-password/${user._id}/${token}`;
+    try {
+      await sendEmail({ to: user.email, subject: 'Reset your CRM password', text: `Use this link to reset your password within 30 minutes:\n${resetUrl}\n\nIf you did not request a password reset, you can ignore this email.` });
+    } catch (emailError) {
+      user.resetPasswordTokenHash = undefined;
+      user.resetPasswordExpiresAt = undefined;
+      await user.save({ validateBeforeSave: false });
+      console.error('Password reset email could not be sent:', emailError.message);
     }
-
-    // TODO: Implement password reset email logic
-    res.status(200).json({
-      success: true,
-      message: 'Password reset email sent (implementation pending)',
-    });
+    res.status(200).json({ success: true, message: genericMessage });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }
@@ -136,12 +146,16 @@ const resetPassword = async (req, res) => {
   try {
     const { password } = req.body;
     const { id, token } = req.params;
-
-    // TODO: Implement password reset logic with token validation
-    res.status(200).json({
-      success: true,
-      message: 'Password reset successful (implementation pending)',
-    });
+    if (!password || String(password).length < 8) return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long' });
+    if (!id || !token) return res.status(400).json({ success: false, message: 'Invalid password reset link' });
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const user = await User.findOne({ _id: id, userDeleted: { $ne: true }, resetPasswordTokenHash: tokenHash, resetPasswordExpiresAt: { $gt: new Date() } }).select('+password +resetPasswordTokenHash +resetPasswordExpiresAt');
+    if (!user) return res.status(400).json({ success: false, message: 'This password reset link is invalid or has expired' });
+    user.password = password;
+    user.resetPasswordTokenHash = undefined;
+    user.resetPasswordExpiresAt = undefined;
+    await user.save();
+    res.status(200).json({ success: true, message: 'Password reset successful. You can now sign in.' });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
   }

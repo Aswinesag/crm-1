@@ -1,6 +1,8 @@
 const express = require("express");
+const { protect, restrictTo } = require("../middleware/auth");
 
 const router = express.Router();
+router.use(protect, restrictTo("Super Admin", "Admin"));
 
 const {
   getDashboardSummary, getRecentTransactions, getStockOverview, getTopMaterials, getMonthlyReport, getLowStockDashboardList
