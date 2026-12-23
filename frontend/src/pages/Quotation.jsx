@@ -1,3 +1,4 @@
+import { usePermissions } from "../permissions/usePermissions.js";
 import React, { useState } from "react";
 import "../css/scrollbar.css";
 import { IoIosSearch } from "react-icons/io";
@@ -11,6 +12,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { updateLeadStatus } from "../api/fetchdata.jsx";
 
 const Quotation = () => {
+  const { can } = usePermissions();
   const dispatch = useDispatch();
   const leads = useSelector((state) => state.leads.leads);
 
@@ -199,12 +201,13 @@ const Quotation = () => {
                       <select
                         value={lead.status}
                         onChange={handleChange(lead)}
+                        disabled={!can('leads', 'edit')}
                         className="bg-blue-100 px-2 py-1 rounded"
                       >
                         {[lead.status, "Quotation Sent", "Converted"]
                           .filter((v, i, a) => a.indexOf(v) === i)
                           .map((s) => (
-                            <option key={s}>{s}</option>
+                            <option key={s} disabled={['Quotation', 'Quotation Sent'].includes(s) && !can('quotations', 'edit')}>{s}</option>
                           ))}
                       </select>
                     </td>
@@ -233,7 +236,7 @@ const Quotation = () => {
                         </Link>
 
                         {/* DELETE */}
-                        <button
+                        {can('leads', 'delete') && <button
                           className="text-red-500 hover:text-red-700 transition"
                           onClick={() =>
                             toast("Delete not implemented", {
@@ -242,7 +245,7 @@ const Quotation = () => {
                           }
                         >
                           <FiTrash2 />
-                        </button>
+                        </button>}
 
                       </div>
                     </td>

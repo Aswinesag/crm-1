@@ -12,39 +12,44 @@ const {
   getRFQById,
   createPurchaseOrder,
 } = require("../controllers/rfq/rfqController");
-const { protect, restrictTo } = require("../middleware/auth");
+const { protect } = require("../middleware/auth");
+const { authorize } = require('../middleware/authorize');
+const { requireCompanySourceScopes } = require('../middleware/requireCompanySourceScopes');
 
-router.use(protect, restrictTo("Super Admin", "Admin"));
+router.use(protect);
 
 
 
 // CREATE RFQ
-router.post("/", createRFQ);
+const rfqWriteSources = () => [authorize('suppliers', 'view'), authorize('products', 'view'), requireCompanySourceScopes('rfq', 'purchase_request', 'vendor', 'product_master')];
+router.post("/", authorize('purchase_requests', 'create'), ...rfqWriteSources(), createRFQ);
 
 
 
 // GET ALL RFQs
-router.get("/", getAllRFQs);
+const rfqReadSources = () => [authorize('suppliers', 'view'), authorize('products', 'view'), authorize('user_management', 'view'), requireCompanySourceScopes('rfq', 'purchase_request', 'vendor', 'product_master', 'user_directory')];
+router.get("/", authorize('purchase_requests', 'view'), ...rfqReadSources(), getAllRFQs);
 
 
 
 // GET SINGLE RFQ
-router.get("/:id", getSingleRFQ);
+router.get("/:id", authorize('purchase_requests', 'view'), ...rfqReadSources(), getSingleRFQ);
 
 
 
 // SEND RFQ
-router.put("/:id/send", sendRFQ);
+router.put("/:id/send", authorize('purchase_requests', 'submit'), ...rfqWriteSources(), sendRFQ);
 
 
 
 // SUBMIT QUOTATION
-router.put("/:id/quotation", submitQuotation);
+router.put("/:id/quotation", authorize('purchase_requests', 'submit'), ...rfqWriteSources(), submitQuotation);
 
 
 
 // CLOSE RFQ
-router.put("/:id/close", closeRFQ);
-router.post("/:id/purchase-order", createPurchaseOrder);
+router.put("/:id/close", authorize('purchase_requests', 'edit'), ...rfqWriteSources(), closeRFQ);
+// Conversion creates a draft. A different user must approve it separately.
+router.post("/:id/purchase-order", authorize('purchase_orders', 'create'), authorize('purchase_requests', 'view'), authorize('suppliers', 'view'), authorize('products', 'view'), authorize('warehouse_store', 'view'), requireCompanySourceScopes('purchase_order', 'rfq', 'purchase_request', 'vendor', 'product_master', 'warehouse'), createPurchaseOrder);
 
 module.exports = router;

@@ -6,8 +6,11 @@ import { FaFilePdf, FaFileExcel, FaSpinner } from "react-icons/fa";
 import { useSelector } from "react-redux";
 import axiosInstance from "../api/axiosInstance";
 import toast, { Toaster } from "react-hot-toast";
+import { usePermissions } from "../permissions/usePermissions.js";
+import { roleIdentity } from "../permissions/supportedRoles.js";
 
-const Report = () => {
+const ReportContent = ({ permissions }) => {
+  const { can, status, snapshot, userId, token } = permissions;
   const users = useSelector((state) => state.users?.users || []);
   const [formData, setFormData] = useState({
     reportType: "overall",
@@ -20,7 +23,15 @@ const Report = () => {
   });
 
   const [loading, setLoading] = useState(false);
-  const [reportPreview, setReportPreview] = useState(null);
+  const [previewState, setPreviewState] = useState(null);
+  // Never render a result obtained by a different session or permission
+  // configuration, including when an older request resolves after a switch.
+  const reportPreview = status === 'ready' && can('reports', 'view') && can('leads', 'view')
+    && previewState?.userId === userId && previewState?.token === token
+    && previewState?.version === snapshot?.configurationVersion && previewState?.role === snapshot?.role?.key
+    ? previewState.data : null;
+  const canPreview = can('reports', 'view') && can('leads', 'view');
+  const canExport = canPreview && can('reports', 'export') && can('leads', 'export');
 
   useEffect(() => {
     const now = new Date();
@@ -35,9 +46,9 @@ const Report = () => {
 
   const filteredUsers = useMemo(() => {
     return users.filter((user) => {
-      if (formData.userType === "all") return user.role !== "Super Admin";
-      if (formData.userType === "coordinator") return user.role === "Coordinator";
-      if (formData.userType === "engineer") return user.role === "Engineer";
+      if (formData.userType === "all") return roleIdentity(user.role) !== "super_admin";
+      if (formData.userType === "coordinator") return roleIdentity(user.role) === "coordinator";
+      if (formData.userType === "engineer") return roleIdentity(user.role) === "engineer";
       return false;
     });
   }, [users, formData.userType]);
@@ -63,11 +74,12 @@ const Report = () => {
   };
 
   const generateReportPreview = async () => {
+    if (!canPreview) return;
     if (!validateForm()) return;
     setLoading(true);
     try {
       const response = await axiosInstance.post("/reports/preview", formData);
-      setReportPreview(response.data.data);
+      setPreviewState({ data: response.data.data, userId, token, version: snapshot?.configurationVersion, role: snapshot?.role?.key });
       toast.success("Report preview generated!");
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to generate preview");
@@ -77,6 +89,7 @@ const Report = () => {
   };
 
   const downloadReport = async (format) => {
+    if (!canExport) return;
     if (!validateForm()) return;
     setLoading(true);
     try {
@@ -246,32 +259,32 @@ const Report = () => {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-3 mt-6">
-          <button
+          {canPreview && <button
             onClick={generateReportPreview}
             disabled={loading}
             className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex gap-2 items-center transition-colors disabled:opacity-50"
           >
             {loading ? <FaSpinner className="animate-spin" /> : <HiUsers />}
             Preview Report
-          </button>
+          </button>}
 
-          <button
+          {canExport && <button
             onClick={() => downloadReport("pdf")}
             disabled={loading}
             className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg flex gap-2 items-center transition-colors disabled:opacity-50"
           >
             {loading ? <FaSpinner className="animate-spin" /> : <FaFilePdf />}
             Download PDF
-          </button>
+          </button>}
 
-          <button
+          {canExport && <button
             onClick={() => downloadReport("excel")}
             disabled={loading}
             className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg flex gap-2 items-center transition-colors disabled:opacity-50"
           >
             {loading ? <FaSpinner className="animate-spin" /> : <FaFileExcel />}
             Export Excel
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -330,7 +343,7 @@ const Report = () => {
                           <td className="border border-gray-200 px-4 py-2">
                             <span
                               className={`px-2 py-1 rounded-full text-xs ${
-                                user.role === "Coordinator"
+                                roleIdentity(user.role) === "coordinator"
                                   ? "bg-purple-100 text-purple-800"
                                   : "bg-blue-100 text-blue-800"
                               }`}
@@ -454,6 +467,15 @@ const Report = () => {
       )}
     </div>
   );
+};
+
+const Report = () => {
+  const permissions = usePermissions();
+  const { userId, token, status, snapshot } = permissions;
+  // A new account, session or permission configuration gets a fresh form
+  // and preview; late responses can only update the discarded component.
+  const scopeKey = JSON.stringify([userId, token, status, snapshot?.role?.key, snapshot?.configurationVersion]);
+  return <ReportContent key={scopeKey} permissions={permissions} />;
 };
 
 export default Report;

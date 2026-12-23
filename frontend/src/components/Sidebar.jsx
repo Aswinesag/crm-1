@@ -18,11 +18,12 @@ import { IoChevronBack, IoChevronForward, IoChevronDown} from "react-icons/io5";
 import { FiFileText, FiCreditCard, FiRefreshCw } from "react-icons/fi";
 
 import { Link, useLocation } from "react-router-dom";
-import { useSelector } from "react-redux";
+import { usePermissions } from "../permissions/usePermissions.js";
+import { inventoryScopeVisible, routeVisible } from "../permissions/routePermissions.js";
 
 import "../css/scrollbar.css";
-import logo2 from "../assets/2.png";
-import logo3 from "../assets/3.png";
+import logoIcon from "../assets/cloudrion-icon.png";
+import logoWordmark from "../assets/cloudrion-wordmark.png";
 
 const Sidebar = ({
   menuOpen,
@@ -38,546 +39,70 @@ const Sidebar = ({
     setMenuOpen(false);
   }, [location.pathname]);
 
-  const me = useSelector((state) => state.users.currentUser);
-
-  const menuItems =
-    me?.role === "Super Admin"
-      ? [
-          { label: "Dashboard", icon: <LuLayoutDashboard />, path: "/" },
-          /**{
-            label: "ERP Dashboard",
-            icon: <FaShoppingCart />,
-            path: "/erp-dashboard",
-          }, */
-          { label: "Leads", icon: <RiFileUserLine />, path: "/leads" },
-          {
-            label: "Opportunities",
-            icon: <HiArrowTrendingUp />,
-            path: "/opportunities",
-          },
-          { label: "Enquiry", icon: <SlQuestion />, path: "/enquiry" },
-          {
-            label: "Quotation",
-            icon: <MdOutlinePayment />,
-            path: "/quotation",
-          },
-          {
-            label: "Follow Up",
-            icon: <RiUserFollowLine />,
-            path: "/followup",
-          },
-          {
-            label: "Converted",
-            icon: <BsCheck2Square />,
-            path: "/converted",
-          },
-          { label: "Delivery", icon: <RiTruckLine />, path: "/delivery" },
-          {
-            label: "Account",
-            icon: <MdManageAccounts />,
-            path: "/account",
-          },
-          {
-            label: "Billing & Finance",
-            icon: <FiCreditCard />,
-            children: [
-              {
-                label: "Invoice Management",
-                path: "/invoice-management",
-              },
-              {
-                label: "Credit Notes",
-                path: "/credit-notes",
-              },
-              {
-                label: "Debit Notes",
-                path: "/debit-notes",
-              },
-              {
-                label: "Customer Payments",
-                path: "/customer-payments",
-              },
-              { label: "Subscriptions", path: "/subscriptions" },
-              {
-                label: "Supplier Payments",
-                path: "/supplier-payments",
-              },
-              {
-                label: "Accounts Payable",
-                path: "/accounts-payable",
-              },
-              {
-                label: "Purchase Bills",
-                path: "/procurement/purchase-bills",
-              },
-              {
-                label: "Expenses",
-                path: "/expenses",
-              },
-              {
-                label: "Customer Ledger",
-                path: "/customer-ledger",
-              },
-              {
-                label: "Supplier Ledger",
-                path: "/supplier-ledger",
-              },
-              {
-                label: "Cash & Bank Management",
-                path: "/cash-bank-management",
-              },
-              {
-                label: "GST Management",
-                path: "/gst-management",
-              },
-            ],
-          },
-          {
-            label: "Delivery & Dispatch",
-            icon: <RiTruckLine />,
-            children: [
-              {
-                label: "Dispatch Orders",
-                path: "/dispatch-orders",
-              },
-              {
-                label: "Packing List",
-                path: "/packing-list",
-              },
-              {
-                label: "Vehicle Allocation",
-                path: "/vehicle-allocation",
-              },
-              {
-                label: "Shipment Tracking",
-                path: "/shipment-tracking",
-              },
-              {
-                label: "Delivery Challan",
-                path: "/delivery-challan",
-              },
-              {
-                label: "Delivery Confirmation",
-                path: "/delivery-confirmation",
-              },
-              {
-                label: "Transporters Master",
-                path: "/transporters-master",
-              },
-              {
-                label: "Returns",
-                path: "/returns",
-              },
-            ],
-          },
-          {
-            label: "Manufacturing",
-            icon: <RiBuildingLine />,
-            children: [
-              {
-                label: "BOM",
-                path: "/bom",
-              },
-              {
-                label: "Production Planning",
-                path: "/production-planning",
-              },
-              {
-                label: "Production Orders",
-                path: "/production-orders",
-              },
-              {
-                label: "Material Issue",
-                path: "/material-issue",
-              },
-              {
-                label: "Work Orders",
-                path: "/work-orders",
-              },
-              {
-                label: "Assembly Process",
-                path: "/assembly-process",
-              },
-              {
-                label: "Quality Control",
-                path: "/quality-control",
-              },
-              {
-                label: "Finished Goods Entry",
-                path: "/finished-goods-entry",
-              },
-              {
-                label: "Production Costing",
-                path: "/production-costing",
-              },
-            ],
-          },
-          {
-            label: "Product Settings",
-            icon: <RiSettings3Line />,
-            children: [
-              { label: "Categories", path: "/product-settings/categories" },
-              { label: "Subcategories", path: "/product-settings/subcategories" },
-              { label: "Brands", path: "/product-settings/brands" },
-              { label: "Units", path: "/product-settings/units" },
-              { label: "HSN Codes", path: "/product-settings/hsn-codes" },
-              { label: "Warehouses", path: "/product-settings/warehouses" },
-            ],
-          },
-          {
-            label: "Product Master",
-            icon: <FaShoppingCart />,
-            children: [
-              { label: "Products", path: "/product-master/products" },
-              { label: "Raw Materials", path: "/product-master/raw-materials" },
-              { label: "Components", path: "/product-master/components" },
-            ],
-          },
-          { label: "Inventory", icon: <RiBuildingLine />, children: [
-            { label: "Stock Overview", path: "/inventory/overview" }, { label: "Stock In", path: "/inventory/stock-in" }, { label: "Stock Out", path: "/inventory/stock-out" }, { label: "Stock Transfer", path: "/inventory/transfer" }, { label: "Stock Audit", path: "/inventory/audit" }, { label: "Transactions", path: "/inventory/transactions" }, { label: "Reorder Alerts", path: "/inventory/reorder-alerts" },
-          ] },
-          { label: "Report", icon: <TbReportAnalytics />, path: "/report" },
-          {
-            label: "Lead History",
-            icon: <MdManageHistory />,
-            path: "/leadsHistory",
-          },
-        /**   {
-  label: "Procurement",
-  icon: <FaShoppingCart />,
-  children: [
-    {
-      label: "Purchase Request",
-      path: "/purchase-request",
-    },
-    {
-      label: "Purchase Requisition",
-      path: "/purchase-requisitions",
-    },
-    {
-      label: "RFQ List",
-      path: "/rfqs",
-    },
-    {
-      label: "Create RFQ",
-      path: "/procurement/rfq/create",
-    },
-    {
-      label: "Purchase Orders",
-      path: "/procurement/purchase-orders",
-    },
-    {
-      label: "GRN List",
-      path: "/procurement/grns",
-    },
-    {
-      label: "Create GRN",
-      path: "/procurement/grns/create",
-    },
-  ],
-}, */
-        ]
-      : me?.role === "Coordinator"
-      ? [
-          {
-            label: "Dashboard",
-            icon: <LuLayoutDashboard />,
-            path: "/",
-          },
-          {
-            label: "Leads",
-            icon: <RiFileUserLine />,
-            path: "/leads",
-          },
-        ]
-      : me?.role === "Engineer"
-      ? [
-          {
-            label: "Dashboard",
-            icon: <LuLayoutDashboard />,
-            path: "/",
-          },
-          {
-            label: "Opportunities",
-            icon: <HiArrowTrendingUp />,
-            path: "/opportunities",
-          },
-          {
-            label: "Enquiry",
-            icon: <SlQuestion />,
-            path: "/enquiry",
-          },
-          {
-            label: "Quotation",
-            icon: <MdOutlinePayment />,
-            path: "/quotation",
-          },
-          {
-            label: "Follow Up",
-            icon: <RiUserFollowLine />,
-            path: "/followup",
-          },
-          {
-            label: "Converted",
-            icon: <BsCheck2Square />,
-            path: "/converted",
-          },
-        ]
-      : me?.role === "Admin"
-      ? [
-          {
-            label: "Dashboard",
-            icon: <LuLayoutDashboard />,
-            path: "/",
-          },
-          {
-            label: "ERP Dashboard",
-            icon: <FaShoppingCart />,
-            path: "/erp-dashboard",
-          },
-          {
-            label: "Leads",
-            icon: <RiFileUserLine />,
-            path: "/leads",
-          },
-          {
-            label: "Opportunities",
-            icon: <HiArrowTrendingUp />,
-            path: "/opportunities",
-          },
-          {
-            label: "Enquiry",
-            icon: <SlQuestion />,
-            path: "/enquiry",
-          },
-          {
-            label: "Quotation",
-            icon: <MdOutlinePayment />,
-            path: "/quotation",
-          },
-          {
-            label: "Follow Up",
-            icon: <RiUserFollowLine />,
-            path: "/followup",
-          },
-          {
-            label: "Converted",
-            icon: <BsCheck2Square />,
-            path: "/converted",
-          },
-          {
-            label: "Account",
-            icon: <MdManageAccounts />,
-            path: "/account",
-          },
-          {
-            label: "Billing & Finance",
-            icon: <FiCreditCard />,
-            children: [
-              {
-                label: "Invoice Management",
-                path: "/invoice-management",
-              },
-              {
-                label: "Credit Notes",
-                path: "/credit-notes",
-              },
-              {
-                label: "Debit Notes",
-                path: "/debit-notes",
-              },
-              {
-                label: "Customer Payments",
-                path: "/customer-payments",
-              },
-              { label: "Subscriptions", path: "/subscriptions" },
-              {
-                label: "Supplier Payments",
-                path: "/supplier-payments",
-              },
-              {
-                label: "Accounts Payable",
-                path: "/accounts-payable",
-              },
-              {
-                label: "Purchase Bills",
-                path: "/procurement/purchase-bills",
-              },
-              {
-                label: "Expenses",
-                path: "/expenses",
-              },
-              {
-                label: "Customer Ledger",
-                path: "/customer-ledger",
-              },
-              {
-                label: "Supplier Ledger",
-                path: "/supplier-ledger",
-              },
-              {
-                label: "Cash & Bank Management",
-                path: "/cash-bank-management",
-              },
-              {
-                label: "GST Management",
-                path: "/gst-management",
-              },
-            ],
-          },
-          {
-            label: "Delivery & Dispatch",
-            icon: <RiTruckLine />,
-            children: [
-              {
-                label: "Dispatch Orders",
-                path: "/dispatch-orders",
-              },
-              {
-                label: "Packing List",
-                path: "/packing-list",
-              },
-              {
-                label: "Vehicle Allocation",
-                path: "/vehicle-allocation",
-              },
-              {
-                label: "Shipment Tracking",
-                path: "/shipment-tracking",
-              },
-              {
-                label: "Delivery Challan",
-                path: "/delivery-challan",
-              },
-              {
-                label: "Delivery Confirmation",
-                path: "/delivery-confirmation",
-              },
-              {
-                label: "Transporters Master",
-                path: "/transporters-master",
-              },
-              {
-                label: "Returns",
-                path: "/returns",
-              },
-            ],
-          },
-          {
-            label: "Manufacturing",
-            icon: <RiBuildingLine />,
-            children: [
-              {
-                label: "BOM",
-                path: "/bom",
-              },
-              {
-                label: "Production Planning",
-                path: "/production-planning",
-              },
-              {
-                label: "Production Orders",
-                path: "/production-orders",
-              },
-              {
-                label: "Material Issue",
-                path: "/material-issue",
-              },
-              {
-                label: "Work Orders",
-                path: "/work-orders",
-              },
-              {
-                label: "Assembly Process",
-                path: "/assembly-process",
-              },
-              {
-                label: "Quality Control",
-                path: "/quality-control",
-              },
-              {
-                label: "Finished Goods Entry",
-                path: "/finished-goods-entry",
-              },
-              {
-                label: "Production Costing",
-                path: "/production-costing",
-              },
-            ],
-          },
-          {
-            label: "Product Settings",
-            icon: <RiSettings3Line />,
-            children: [
-              { label: "Categories", path: "/product-settings/categories" },
-              { label: "Subcategories", path: "/product-settings/subcategories" },
-              { label: "Brands", path: "/product-settings/brands" },
-              { label: "Units", path: "/product-settings/units" },
-              { label: "HSN Codes", path: "/product-settings/hsn-codes" },
-              { label: "Warehouses", path: "/product-settings/warehouses" },
-            ],
-          },
-          {
-            label: "Product Master",
-            icon: <FaShoppingCart />,
-            children: [
-              { label: "Products", path: "/product-master/products" },
-              { label: "Raw Materials", path: "/product-master/raw-materials" },
-              { label: "Components", path: "/product-master/components" },
-            ],
-          },
-          { label: "Inventory", icon: <RiBuildingLine />, children: [
-            { label: "Stock Overview", path: "/inventory/overview" }, { label: "Stock In", path: "/inventory/stock-in" }, { label: "Stock Out", path: "/inventory/stock-out" }, { label: "Stock Transfer", path: "/inventory/transfer" }, { label: "Stock Audit", path: "/inventory/audit" }, { label: "Transactions", path: "/inventory/transactions" }, { label: "Reorder Alerts", path: "/inventory/reorder-alerts" },
-          ] },
-          {
-            label: "Report",
-            icon: <TbReportAnalytics />,
-            path: "/report",
-          },
-          {
-            label: "Lead History",
-            icon: <MdManageHistory />,
-            path: "/leadsHistory",
-          },
-        ]
-      : [];
-
-  const activityItems =
-    me?.role === "Super Admin" || me?.role === "Admin"
-      ? [
-          {
-            label: "Calendar",
-            icon: <FaRegCalendarAlt />,
-            path: "/calendar",
-          },
-          {
-            label: "Activity Logs",
-            icon: <FaArrowTrendUp />,
-            path: "/activityLogs",
-          },
-          {
-            label: "Create User",
-            icon: <FiUserPlus />,
-            path: "/createUser",
-          },
-          {
-            label: "Users",
-            icon: <FiUsers />,
-            path: "/users",
-          },
-          {
-            label: "Trash",
-            icon: <CiTrash />,
-            path: "/trash",
-          },
-        ]
-      : [
-          {
-            label: "Calendar",
-            icon: <FaRegCalendarAlt />,
-            path: "/calendar",
-          },
-        ];
+  const { can, status, snapshot } = usePermissions();
+  const menuItems = [
+    { label: "Dashboard", icon: <LuLayoutDashboard />, path: "/" },
+    { label: "ERP Dashboard", icon: <FaShoppingCart />, path: "/erp-dashboard" },
+    { label: "Leads", icon: <RiFileUserLine />, path: "/leads" },
+    { label: "Opportunities", icon: <HiArrowTrendingUp />, path: "/opportunities" },
+    { label: "Enquiry", icon: <SlQuestion />, path: "/enquiry" },
+    { label: "Quotation", icon: <MdOutlinePayment />, path: "/quotation" },
+    { label: "Follow Up", icon: <RiUserFollowLine />, path: "/followup" },
+    { label: "Converted", icon: <BsCheck2Square />, path: "/converted" },
+    { label: "Delivery", icon: <RiTruckLine />, path: "/delivery" },
+    { label: "Account", icon: <MdManageAccounts />, path: "/account" },
+    { label: "Billing & Finance", icon: <FiCreditCard />, children: [
+      { label: "Invoice Management", path: "/invoice-management" }, { label: "Credit Notes", path: "/credit-notes" },
+      { label: "Debit Notes", path: "/debit-notes" }, { label: "Customer Payments", path: "/customer-payments" },
+      { label: "Subscriptions", path: "/subscriptions" }, { label: "Supplier Payments", path: "/supplier-payments" },
+      { label: "Accounts Payable", path: "/accounts-payable" }, { label: "Purchase Bills", path: "/procurement/purchase-bills" },
+      { label: "Expenses", path: "/expenses" }, { label: "Customer Ledger", path: "/customer-ledger" },
+      { label: "Supplier Ledger", path: "/supplier-ledger" }, { label: "Cash & Bank Management", path: "/cash-bank-management" }, { label: "GST Management", path: "/gst-management" },
+    ] },
+    { label: "Delivery & Dispatch", icon: <RiTruckLine />, children: [
+      { label: "Dispatch Orders", path: "/dispatch-orders" }, { label: "Packing List", path: "/packing-list" },
+      { label: "Vehicle Allocation", path: "/vehicle-allocation" }, { label: "Shipment Tracking", path: "/shipment-tracking" },
+      { label: "Delivery Challan", path: "/delivery-challan" }, { label: "Delivery Confirmation", path: "/delivery-confirmation" },
+      { label: "Transporters Master", path: "/transporters-master" }, { label: "Returns", path: "/returns" },
+    ] },
+    { label: "Manufacturing", icon: <RiBuildingLine />, children: [
+      { label: "BOM", path: "/bom" }, { label: "Production Planning", path: "/production-planning" },
+      { label: "Production Orders", path: "/production-orders" }, { label: "Material Issue", path: "/material-issue" },
+      { label: "Work Orders", path: "/work-orders" }, { label: "Assembly Process", path: "/assembly-process" },
+      { label: "Quality Control", path: "/quality-control" }, { label: "Finished Goods Entry", path: "/finished-goods-entry" },
+      { label: "Production Costing", path: "/production-costing" },
+    ] },
+    { label: "Product Settings", icon: <RiSettings3Line />, children: [
+      { label: "Categories", path: "/product-settings/categories" }, { label: "Subcategories", path: "/product-settings/subcategories" },
+      { label: "Brands", path: "/product-settings/brands" }, { label: "Units", path: "/product-settings/units" },
+      { label: "HSN Codes", path: "/product-settings/hsn-codes" }, { label: "Warehouses", path: "/product-settings/warehouses" },
+    ] },
+    { label: "Product Master", icon: <FaShoppingCart />, children: [
+      { label: "Products", path: "/product-master/products" }, { label: "Raw Materials", path: "/product-master/raw-materials" }, { label: "Components", path: "/product-master/components" },
+    ] },
+    { label: "Inventory", icon: <RiBuildingLine />, children: [
+      { label: "Stock Overview", path: "/inventory/overview" }, { label: "Stock In", path: "/inventory/stock-in" },
+      { label: "Stock Out", path: "/inventory/stock-out" }, { label: "Stock Transfer", path: "/inventory/transfer" },
+      { label: "Stock Audit", path: "/inventory/audit" }, { label: "Transactions", path: "/inventory/transactions" }, { label: "Reorder Alerts", path: "/inventory/reorder-alerts" },
+    ] },
+    { label: "Procurement", icon: <FaShoppingCart />, children: [
+      { label: "Purchase Requisition", path: "/purchase-requisitions" }, { label: "RFQ List", path: "/rfqs" },
+      { label: "Purchase Orders", path: "/procurement/purchase-orders" }, { label: "GRN List", path: "/procurement/grns" },
+    ] },
+    { label: "Report", icon: <TbReportAnalytics />, path: "/report" },
+    { label: "Lead History", icon: <MdManageHistory />, path: "/leadsHistory" },
+  ];
+  const activityItems = [
+    { label: "Calendar", icon: <FaRegCalendarAlt />, path: "/calendar" },
+    { label: "Activity Logs", icon: <FaArrowTrendUp />, path: "/activityLogs" },
+    { label: "Create User", icon: <FiUserPlus />, path: "/createUser" },
+    { label: "Users", icon: <FiUsers />, path: "/users" },
+    { label: "Permissions", icon: <RiSettings3Line />, path: "/permission-management" },
+    { label: "Trash", icon: <CiTrash />, path: "/trash" },
+  ];
+  const visible = (items) => status !== "ready" ? [] : items.map((item) => item.children
+    ? { ...item, children: item.children.filter((child) => inventoryScopeVisible(child.path, snapshot?.inventoryScope) && routeVisible(child.path, can, snapshot?.accessProfile || 'established')) }
+    : item).filter((item) => item.children ? item.children.length > 0 : inventoryScopeVisible(item.path, snapshot?.inventoryScope) && routeVisible(item.path, can, snapshot?.accessProfile || 'established'));
 
  const renderMenu = (items) =>
   items.map((item) => {
@@ -715,16 +240,16 @@ const Sidebar = ({
         {/* Header */}
         <div className="h-16 border-b flex items-center justify-between px-4">
           {sidebarExpanded && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <img
-                src={logo2}
+                src={logoIcon}
                 alt="logo"
-                className="h-14 object-contain"
+                className="h-10 w-auto object-contain shrink-0"
               />
               <img
-                src={logo3}
+                src={logoWordmark}
                 alt="brand name"
-                className="h-45 max-w-[500px] object-contain"
+                className="h-6 w-auto object-contain"
               />
             </div>
           )}
@@ -753,7 +278,7 @@ const Sidebar = ({
               </p>
             )}
 
-            {renderMenu(menuItems)}
+            {renderMenu(visible(menuItems))}
           </div>
 
           <div className="p-3 border-t">
@@ -763,7 +288,7 @@ const Sidebar = ({
               </p>
             )}
 
-            {renderMenu(activityItems)}
+            {renderMenu(visible(activityItems))}
           </div>
 
         </div>

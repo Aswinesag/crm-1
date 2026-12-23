@@ -1,5 +1,8 @@
 const express = require("express");
-const { protect, restrictTo } = require("../middleware/auth");
+const { protect } = require("../middleware/auth");
+const { authorize } = require('../middleware/authorize');
+const { authorizeRoleAssignment } = require('../middleware/authorizeRoleAssignment');
+const { requireCompanySourceScopes } = require('../middleware/requireCompanySourceScopes');
 const {
   createUser,
   getAllUsers,
@@ -16,13 +19,15 @@ const router = express.Router();
 // Protect all routes
 router.use(protect);
 
-// GET all users (Super Admin & Admin only)
-router.get("/", restrictTo("Super Admin", "Admin"), getAllUsers);
+// The registry, rather than the legacy role list, controls administration.
+router.get("/", authorize('user_management', 'view'), getAllUsers);
 
-// CREATE user (Super Admin can create all roles, Admin can create Coordinator/Engineer)
+// Creating a user also requires the role-assignment check below.
 router.post(
   "/",
-  restrictTo("Super Admin", "Admin"),
+  authorize('user_management', 'create'),
+  requireCompanySourceScopes('user_directory'),
+  authorizeRoleAssignment({ required: true }),
   createUser
 );
 
@@ -34,12 +39,19 @@ router.put('/me', upload.single('avatar'), updateSelfProfile);
 
 router.delete('/me/avatar', deleteAvatar);
 
-// UPDATE user (Super Admin & Admin only)
-router.put("/:id", restrictTo("Super Admin", "Admin"), updateUser);
+// A submitted role triggers the additional role-assignment authorization.
+router.put(
+  "/:id",
+  authorize('user_management', 'edit'),
+  requireCompanySourceScopes('user_directory'),
+  authorizeRoleAssignment(),
+  updateUser
+);
 
-// DELETE user (Super Admin only)
-router.delete("/:id", restrictTo("Super Admin"), deleteUser);
+// The registry controls deletion; the controller protects Super Admin targets.
+router.delete("/:id", authorize('user_management', 'delete'), requireCompanySourceScopes('user_directory'), deleteUser);
 
-router.get('/trash',restrictTo('Super Admin'),getDeletedUsers);
+// Deleted-user visibility is the same user-management view decision.
+router.get('/trash', authorize('user_management', 'view'), getDeletedUsers);
 
 module.exports = router;

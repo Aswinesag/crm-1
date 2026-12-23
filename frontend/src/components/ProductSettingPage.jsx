@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
+import { usePermissions } from "../permissions/usePermissions.js";
 import { FiEdit2, FiPlus, FiSearch, FiTrash2, FiX } from "react-icons/fi";
 import { createSetting, deleteSetting, listSettings, updateSetting } from "../services/productSettingsService.js";
+import WarehouseMemberships from './WarehouseMemberships.jsx';
 
 const emptyForm = (fields) => Object.fromEntries(fields.map((field) => [field.name, field.defaultValue ?? ""]));
 const getValue = (record, path) => path.split(".").reduce((value, key) => value?.[key], record);
 
 const ProductSettingPage = ({ title, singular, resource, fields, columns, hasStatus = false }) => {
+  const { can, snapshot } = usePermissions();
+  const canChangeSettings = ['admin', 'super_admin'].includes(snapshot?.role?.key);
+  const [membershipWarehouse, setMembershipWarehouse] = useState(null);
+  const permissionModule = resource === "warehouses" ? "warehouse_store" : "product_categories";
   const [records, setRecords] = useState([]);
   const [options, setOptions] = useState({});
   const [search, setSearch] = useState("");
@@ -71,8 +77,8 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
 
   return <div className="mt-4 pb-8">
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-      <div><h1 className="text-2xl font-bold text-gray-900">{title}</h1><p className="mt-1 text-sm text-gray-500">Manage {title.toLowerCase()} stored in MongoDB.</p></div>
-      <button onClick={openCreate} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-orange-500 px-5 py-2.5 font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-orange-600 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-orange-200"><FiPlus /> Add {singular}</button>
+      <div><h1 className="text-2xl font-bold text-gray-900">{title}</h1><p className="mt-1 text-sm text-gray-500">{canChangeSettings ? `Manage ${title.toLowerCase()} stored in MongoDB.` : resource === 'warehouses' ? 'Read-only warehouse access.' : 'Read-only references limited to items stocked in your assigned warehouses.'}</p></div>
+      {canChangeSettings && can(permissionModule, "create") && <button onClick={openCreate} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-orange-500 px-5 py-2.5 font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-orange-600 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-orange-200"><FiPlus /> Add {singular}</button>}
     </div>
 
     <div className={`mt-5 grid gap-3 ${hasStatus ? "sm:grid-cols-3" : "sm:grid-cols-1"}`}>
@@ -87,11 +93,12 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
 
     <div className="mt-5 overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
       <table className="w-full min-w-[720px]"><thead className="bg-gray-50 text-sm text-gray-600"><tr><th className="p-4 text-left">#</th>{columns.map((column) => <th key={column.key} className="p-4 text-left font-semibold">{column.label}</th>)}<th className="p-4 text-right font-semibold">Actions</th></tr></thead>
-        <tbody>{loading ? <tr><td colSpan={columns.length + 2} className="p-10 text-center text-gray-500">Loading...</td></tr> : records.length === 0 ? <tr><td colSpan={columns.length + 2} className="p-10 text-center text-gray-500">No records found.</td></tr> : records.map((record, index) => <tr key={record._id} className="border-t border-gray-100 hover:bg-orange-50/30"><td className="p-4 text-gray-500">{(page - 1) * 10 + index + 1}</td>{columns.map((column) => <td key={column.key} className="p-4 text-gray-700">{column.render ? column.render(record) : getValue(record, column.key) || "—"}</td>)}<td className="p-4"><div className="flex justify-end gap-2"><button onClick={() => openEdit(record)} title="Edit" className="rounded-md p-2 text-amber-600 transition hover:bg-amber-50"><FiEdit2 /></button><button onClick={() => remove(record)} title="Delete" className="rounded-md p-2 text-red-600 transition hover:bg-red-50"><FiTrash2 /></button></div></td></tr>)}</tbody>
+        <tbody>{loading ? <tr><td colSpan={columns.length + 2} className="p-10 text-center text-gray-500">Loading...</td></tr> : records.length === 0 ? <tr><td colSpan={columns.length + 2} className="p-10 text-center text-gray-500">No records found.</td></tr> : records.map((record, index) => <tr key={record._id} className="border-t border-gray-100 hover:bg-orange-50/30"><td className="p-4 text-gray-500">{(page - 1) * 10 + index + 1}</td>{columns.map((column) => <td key={column.key} className="p-4 text-gray-700">{column.render ? column.render(record) : getValue(record, column.key) || "—"}</td>)}<td className="p-4"><div className="flex justify-end gap-2">{resource === "warehouses" && canChangeSettings && can("warehouse_store", "view") && can("warehouse_store", "assign") && can("user_management", "view") && can("user_management", "edit") && <button type="button" onClick={() => setMembershipWarehouse(record)} className="rounded-md border px-2 py-1 text-sm">Access</button>}{canChangeSettings && can(permissionModule, "edit") && <button onClick={() => openEdit(record)} title="Edit" className="rounded-md p-2 text-amber-600 transition hover:bg-amber-50"><FiEdit2 /></button>}{canChangeSettings && can(permissionModule, "delete") && <button onClick={() => remove(record)} title="Delete" className="rounded-md p-2 text-red-600 transition hover:bg-red-50"><FiTrash2 /></button>}</div></td></tr>)}</tbody>
       </table>
       <div className="flex items-center justify-between border-t p-4 text-sm"><span>Page {page} of {totalPages}</span><div className="flex gap-2"><button disabled={page <= 1} onClick={() => setPage((value) => value - 1)} className="rounded border px-3 py-1.5 disabled:opacity-40">Previous</button><button disabled={page >= totalPages} onClick={() => setPage((value) => value + 1)} className="rounded border px-3 py-1.5 disabled:opacity-40">Next</button></div></div>
     </div>
 
+    {membershipWarehouse && <WarehouseMemberships warehouse={membershipWarehouse} onClose={() => setMembershipWarehouse(null)} />}
     {modalOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setModalOpen(false); }}>
       <form onSubmit={submit} className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b px-6 py-4"><h2 className="text-lg font-semibold">{editingId ? "Edit" : "Add"} {singular}</h2><button type="button" onClick={() => setModalOpen(false)} className="rounded p-2 text-gray-500 hover:bg-gray-100" aria-label="Close"><FiX /></button></div>

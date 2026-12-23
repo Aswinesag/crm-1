@@ -37,8 +37,10 @@ const subscriptionRoutes = require("./routes/subscriptionRoutes");
 const productSettingRoutes = require("./routes/productSettingRoutes");
 const productMasterRoutes = require("./routes/productMasterRoutes");
 const { startSubscriptionReminderScheduler } = require("./services/subscriptionReminderScheduler");
+const { configureSocketSecurity } = require("./services/socketSecurity");
+const { errorHandler } = require("./middleware/errorHandler");
 
-const path = require("path");
+const unownedUploads = require('./middleware/unownedUploads');
 
 connectDB();
 
@@ -78,7 +80,7 @@ app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 // ✅ ADD THIS (VERY IMPORTANT)
 
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+app.use("/uploads", unownedUploads);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
@@ -131,87 +133,9 @@ const io = new Server(server, {
 });
 app.set("io", io);
 
-const onlineUsers = new Map();
+app.set("socketSecurity", configureSocketSecurity(io));
 
-io.on("connection", (socket) => {  
-  const { userId, role } = socket.handshake.auth;
-
-  // Join role-based and personal rooms
-  socket.join(`role:${role}`);
-  socket.join(`user:${userId}`);
-
-  if (!onlineUsers.has(userId)) onlineUsers.set(userId, new Set());
-  onlineUsers.get(userId).add(socket.id);
-
-  console.log("onlineUsers Map:", onlineUsers);
-
-  // Emit this user's online status to admins/super-admins
-  io.to("role:Admin")
-    .to("role:Super Admin")
-    .emit("userOnline", {
-      userId,
-      role,
-      socketCount: onlineUsers.get(userId).size,
-    });
-
-  // ✅ Send the full online users list to the newly connected client
-  const allOnlineUsers = [];
-  onlineUsers.forEach((sockets, uId) => {
-    allOnlineUsers.push({
-      userId: uId,
-      socketCount: sockets.size,
-      // You can include role here if needed
-    });
-  });
-  socket.emit("userOnline", allOnlineUsers);
-
-  console.log(`🔌 User connected: ${userId}, Role: ${role}, SocketID: ${socket.id}`);
-  console.log("   Joined rooms:", socket.rooms);
-
-  // Disconnect handler
-  socket.on("disconnect", () => {
-    if (!onlineUsers.has(userId)) return;
-
-    const userSockets = onlineUsers.get(userId);
-    userSockets.delete(socket.id);
-
-    const count = userSockets.size;
-    if (count === 0) onlineUsers.delete(userId);
-
-    io.to("role:Admin")
-      .to("role:Super Admin")
-      .emit("userOnline", {
-        userId,
-        role,
-        socketCount: count,
-      });
-
-    console.log(`User disconnected: ${userId}, Role: ${role}, SocketID: ${socket.id}`);
-  });
-});
-
-app.use((err, req, res, next) => {
-  console.error("GLOBAL ERROR:", err.message);
-
-  if (err instanceof multer.MulterError) {
-    return res.status(400).json({
-      success: false,
-      message: err.message,
-    });
-  }
-
-  if (err.message === "Only JPG/PNG images allowed") {
-    return res.status(400).json({
-      success: false,
-      message: err.message,
-    });
-  }
-
-  res.status(500).json({
-    success: false,
-    message: err.message || "Server Error",
-  });
-});
+app.use(errorHandler);
 
 const PORT = process.env.PORT;
 server.listen(PORT, () => {

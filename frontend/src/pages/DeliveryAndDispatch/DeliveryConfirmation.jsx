@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter, FiCheck } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -14,6 +15,7 @@ import {
 } from "../../utils/shipmentStatusMapper.js";
 
 const DeliveryConfirmation = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -564,13 +566,13 @@ const DeliveryConfirmation = () => {
             <option value="Confirmed">Confirmed</option>
           </select>
 
-          <div
+          {can('dispatch', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Confirmation</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -660,22 +662,22 @@ const DeliveryConfirmation = () => {
                         onClick={() => handleViewConfirmation(confirmation)}
                       />
                       {/* Only show confirm button if shipment is Out For Delivery and not yet confirmed */}
-                      {isDeliveryConfirmationAllowed(confirmation.shipmentStatus) && confirmation.status !== "Confirmed" && (
+                      {can('dispatch', 'submit') && isDeliveryConfirmationAllowed(confirmation.shipmentStatus) && confirmation.status !== "Confirmed" && (
                         <FiCheck
                           className="text-green-500 cursor-pointer hover:scale-110 transition"
                           onClick={() => handleConfirmDelivery(confirmation)}
                           title="Confirm Delivery"
                         />
                       )}
-                      <FiEdit
+                      {can('dispatch', 'edit') && <FiEdit
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('dispatch', 'export') && <FiPrinter
                         className="text-cyan-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      {!confirmation.isCandidate && <FiTrash2
+                      />}
+                      {!confirmation.isCandidate && can('dispatch', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteConfirmation(confirmation.id)}
                       />}
@@ -1262,12 +1264,12 @@ const DeliveryConfirmation = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('dispatch', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print Confirmation
-                </button>
+                </button>}
               </div>
             </div>
           </div>

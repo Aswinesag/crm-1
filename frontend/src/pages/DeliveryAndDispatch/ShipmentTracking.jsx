@@ -1,13 +1,16 @@
 import React, { useState, useEffect } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
-import { FiEdit, FiEye, FiTrash2, FiDownload, FiMapPin, FiPlay, FiPause, FiRefreshCw } from "react-icons/fi";
+import { FiEdit, FiEye, FiTrash2, FiDownload, FiMapPin, FiRefreshCw } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
 import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
 import DummyTrackingProvider from "../../services/DummyTrackingProvider.js";
 import ShipmentMap from "../../components/ShipmentMap.jsx";
+import SimulationControls from "./SimulationControls.jsx";
 
 const ShipmentTracking = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [showViewModal, setShowViewModal] = useState(false);
@@ -72,12 +75,14 @@ const ShipmentTracking = () => {
   }, []);
 
   const handleStartSimulation = () => {
+    if (!can('dispatch', 'edit')) return;
     DummyTrackingProvider.startShipmentSimulation();
     setIsSimulationRunning(true);
     toast.success("Shipment simulation started");
   };
 
   const handleStopSimulation = () => {
+    if (!can('dispatch', 'edit')) return;
     DummyTrackingProvider.stopShipmentSimulation();
     setIsSimulationRunning(false);
     toast.success("Shipment simulation stopped");
@@ -205,25 +210,7 @@ const ShipmentTracking = () => {
             <span className="hidden xl:inline">Refresh</span>
           </button>
 
-          {!isSimulationRunning ? (
-            <button
-              onClick={handleStartSimulation}
-              className="flex gap-2 bg-green-600 px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
-              title="Start shipment simulation"
-            >
-              <FiPlay />
-              <span className="hidden xl:inline">Start Simulation</span>
-            </button>
-          ) : (
-            <button
-              onClick={handleStopSimulation}
-              className="flex gap-2 bg-red-600 px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
-              title="Stop shipment simulation"
-            >
-              <FiPause />
-              <span className="hidden xl:inline">Stop Simulation</span>
-            </button>
-          )}
+          <SimulationControls running={isSimulationRunning} allowed={can('dispatch', 'edit')} onStart={handleStartSimulation} onStop={handleStopSimulation} />
         </div>
       </div>
 
@@ -295,6 +282,7 @@ const ShipmentTracking = () => {
                     <select
                       value={shipment.status}
                       onChange={(e) => handleStatusChange(shipment.trackingNumber, e.target.value)}
+                      disabled={!can('dispatch', 'edit')}
                       className={`px-2 py-1 rounded-full text-xs font-medium border-0 cursor-pointer focus:outline-none ${
                         shipment.status === "Delivered"
                           ? "bg-green-100 text-green-700"
@@ -335,10 +323,10 @@ const ShipmentTracking = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewShipment(shipment)}
                       />
-                      <FiDownload
+                      {can('dispatch', 'export') && <FiDownload
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast("Download functionality coming soon")}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -549,12 +537,12 @@ const ShipmentTracking = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('dispatch', 'export') && <button
                   onClick={() => toast.info("Download functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Download Report
-                </button>
+                </button>}
               </div>
             </div>
           </div>

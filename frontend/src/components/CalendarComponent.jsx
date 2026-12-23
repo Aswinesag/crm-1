@@ -8,6 +8,7 @@ import "tippy.js/dist/tippy.css";
 import Modal from "react-modal";
 import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
+import { roleIdentity } from "../permissions/supportedRoles.js";
 
 Modal.setAppElement("#root");
 
@@ -24,7 +25,7 @@ const CalendarComponent = () => {
 
   // Optionally apply role-based filtering (uncomment if needed)
   const filteredEvents = filteredremainders.filter((event) => {
-    if (currentUserRole === "Admin" || currentUserRole === "Super Admin" || currentUserRole === "Engineer")
+    if (["admin", "super_admin", "engineer"].includes(roleIdentity(currentUserRole)))
       return true;
     // return event.assignedTo === currentUser?._id;
   });

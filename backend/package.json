@@ -7,8 +7,9 @@
   "type": "commonjs",
   "main": "server.js",
   "scripts": {
-    "test": "node --test test/invoiceCalculations.test.js test/razorpayWebhook.test.js test/paymentReconciliation.integration.test.js test/subscriptionService.test.js test/productSettings.integration.test.js test/productMaster.integration.test.js test/inventory.integration.test.js test/grn.integration.test.js test/procurementIdentity.integration.test.js test/procurementMigration.integration.test.js test/purchaseBill.integration.test.js test/accountsPayable.integration.test.js",
+    "test": "node --test test/leadIdentity.integration.test.js test/permissionEndpoints.test.js test/errorSecurity.test.js test/socketSecurity.integration.test.js test/authSession.test.js test/rbacRegistry.test.js test/authorizationService.test.js test/rbacDirectHttp.test.js test/userAdministration.test.js test/coreBusinessAuthorization.test.js test/financeAuthorization.test.js test/remainingModulesAuthorization.test.js test/makerChecker.test.js test/makerChecker.replica.integration.test.js test/invoiceCalculations.test.js test/razorpayWebhook.test.js test/paymentReconciliation.integration.test.js test/subscriptionService.test.js test/productSettings.integration.test.js test/productMaster.integration.test.js test/inventory.integration.test.js test/grn.integration.test.js test/procurementIdentity.integration.test.js test/procurementMigration.integration.test.js test/purchaseBill.integration.test.js test/accountsPayable.integration.test.js",
     "start": "nodemon server.js",
+    "seed:rbac-registry": "node utils/initializeRbacRegistry.js",
     "migrate:payment-indexes": "node utils/migrations/migratePaymentAttemptIndexes.js",
     "survey:legacy-procurement": "node utils/migrations/procurementIdentityCli.js audit",
     "audit:procurement-identity": "node utils/migrations/procurementIdentityCli.js audit",

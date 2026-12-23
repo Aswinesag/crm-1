@@ -34,7 +34,7 @@ const buildInvoice = ({ plan, subscription, body, type, userId }) => {
 const purchase = async (req, res) => {
   const session = await mongoose.startSession(); let result;
   try { await session.withTransaction(async () => {
-    if (!mongoose.isValidObjectId(req.body.planId)) throw Object.assign(new Error("Invalid plan ID"), { statusCode: 400 });
+    if (!mongoose.isObjectIdOrHexString(req.body.planId)) throw Object.assign(new Error("Invalid plan ID"), { statusCode: 400 });
     const plan = await SubscriptionPlan.findOne({ _id: req.body.planId, isActive: true }).session(session);
     const customerEmail = text(req.body.customerEmail, 160).toLowerCase();
     if (!plan) throw Object.assign(new Error("Active plan not found"), { statusCode: 404 });
@@ -49,10 +49,15 @@ const purchase = async (req, res) => {
 const renew = async (req, res) => {
   const session = await mongoose.startSession(); let result;
   try { await session.withTransaction(async () => {
-    if (!mongoose.isValidObjectId(req.params.id) || !mongoose.isValidObjectId(req.body.planId)) throw Object.assign(new Error("Invalid identifier"), { statusCode: 400 });
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || !mongoose.isObjectIdOrHexString(req.body.planId)) throw Object.assign(new Error("Invalid identifier"), { statusCode: 400 });
     const subscription = await Subscription.findById(req.params.id).session(session); const plan = await SubscriptionPlan.findOne({ _id: req.body.planId, isActive: true }).session(session);
     if (!subscription || !plan) throw Object.assign(new Error("Subscription or plan not found"), { statusCode: 404 });
-    if (subscription.nextRenewalInvoice && await Invoice.exists({ _id: subscription.nextRenewalInvoice, paymentStatus: { $ne: "Paid" } }).session(session)) throw Object.assign(new Error("An unpaid renewal invoice already exists"), { statusCode: 409 });
+    if (subscription.nextRenewalInvoice) {
+      if (!mongoose.isObjectIdOrHexString(subscription.nextRenewalInvoice)) throw Object.assign(new Error("Existing renewal invoice reference is invalid"), { statusCode: 409 });
+      const previous = await Invoice.findById(subscription.nextRenewalInvoice).session(session);
+      if (!previous || previous.invoiceType !== "SubscriptionRenewal" || String(previous.subscription) !== String(subscription._id)) throw Object.assign(new Error("Existing renewal invoice reference is inconsistent"), { statusCode: 409 });
+      if (previous.paymentStatus !== "Paid") throw Object.assign(new Error("An unpaid renewal invoice already exists"), { statusCode: 409 });
+    }
     const invoice = await Invoice.create([buildInvoice({ plan, subscription, body: { ...req.body, billingAddress: req.body.billingAddress || "Existing customer address" }, type: "SubscriptionRenewal", userId: req.user._id })], { session }).then((x) => x[0]);
     subscription.nextRenewalInvoice = invoice._id; if (subscription.status === "Expired") subscription.status = "RenewalPending"; subscription.updatedBy = req.user._id; await subscription.save({ session }); result = { subscription, invoice };
   }); return res.status(201).json({ success: true, data: result });

@@ -1,27 +1,72 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { fetchTickets } from "../api/fetchTickets";
+import axiosInstance from '../api/axiosInstance.jsx';
+import { usePermissions } from '../permissions/usePermissions.js';
 import { FiArrowLeft, FiUser, FiCalendar, FiInfo } from "react-icons/fi";
 
 const TicketDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { can } = usePermissions();
 
   const [ticket, setTicket] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [comment, setComment] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [attachments, setAttachments] = useState([]);
+  const [attachmentFile, setAttachmentFile] = useState(null);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
 
   useEffect(() => {
     const loadTicket = async () => {
       try {
-        const data = await fetchTickets();
-        const found = data.find((t) => t._id === id);
-        setTicket(found);
+        const { data } = await axiosInstance.get(`/tickets/${id}`);
+        setTicket(data.data);
+        const attachmentResponse = await axiosInstance.get(`/tickets/${id}/attachments`);
+        setAttachments(attachmentResponse.data.data);
       } catch (error) {
-        console.error("Error:", error);
-      }
+        setTicket(null); setError(error.response?.status === 404 ? 'Ticket not found or no longer accessible.' : 'Unable to load ticket.');
+      } finally { setLoading(false); }
     };
 
     loadTicket();
   }, [id]);
+
+  const uploadAttachment = async (event) => {
+    event.preventDefault();
+    if (!can('ticket_support', 'view') || !can('ticket_support', 'edit') || !attachmentFile || attachmentBusy) return;
+    setAttachmentBusy(true); setError('');
+    try {
+      const body = new FormData(); body.append('file', attachmentFile);
+      const { data } = await axiosInstance.post(`/tickets/${id}/attachments`, body);
+      setAttachments((current) => [...current, data.data]); setAttachmentFile(null); event.target.reset();
+    } catch (err) { if (err.response?.status === 404) setTicket(null); setError(err.response?.data?.message || 'Unable to upload attachment.'); }
+    finally { setAttachmentBusy(false); }
+  };
+  const downloadAttachment = async (entry) => {
+    if (!can('ticket_support', 'view')) return;
+    try {
+      const response = await axiosInstance.get(`/tickets/${id}/attachments/${entry._id}`, { responseType: 'blob' });
+      const url = URL.createObjectURL(response.data); const link = document.createElement('a'); link.href = url; link.download = entry.filename; link.click(); URL.revokeObjectURL(url);
+    } catch (err) { if (err.response?.status === 404) setTicket(null); setError('Attachment not found or no longer accessible.'); }
+  };
+  const deleteAttachment = async (entry) => {
+    if (!can('ticket_support', 'view') || !can('ticket_support', 'delete') || attachmentBusy) return;
+    setAttachmentBusy(true); setError('');
+    try { await axiosInstance.delete(`/tickets/${id}/attachments/${entry._id}`); setAttachments((current) => current.filter((item) => item._id !== entry._id)); }
+    catch (err) { if (err.response?.status === 404) setTicket(null); setError(err.response?.data?.message || 'Unable to delete attachment.'); }
+    finally { setAttachmentBusy(false); }
+  };
+
+  const addComment = async (event) => {
+    event.preventDefault();
+    if (!can('ticket_support', 'view') || !can('ticket_support', 'edit') || !comment.trim() || saving) return;
+    setSaving(true); setError('');
+    try { const { data } = await axiosInstance.post(`/tickets/${id}/comments`, { text: comment }); setTicket(data.data); setComment(''); }
+    catch (err) { if (err.response?.status === 404) setTicket(null); setError(err.response?.data?.message || 'Unable to add comment.'); }
+    finally { setSaving(false); }
+  };
 
   // Category Style
   const getCategoryStyle = (category) => {
@@ -54,7 +99,7 @@ const TicketDetails = () => {
   if (!ticket) {
     return (
       <div className="p-6 text-center text-gray-500">
-        Loading ticket details...
+        {loading ? 'Loading ticket details...' : (error || 'Ticket not found.')}
       </div>
     );
   }
@@ -155,6 +200,19 @@ const TicketDetails = () => {
               </p>
             </div>
 
+          </div>
+
+          <div>
+            <h2 className="text-sm font-semibold text-gray-700">Attachments</h2>
+            {attachments.length ? <ul className="mt-2 space-y-2">{attachments.map((entry) => <li key={entry._id} className="flex items-center gap-3 text-sm"><button type="button" onClick={() => downloadAttachment(entry)} className="text-orange-700 underline">{entry.filename}</button>{can('ticket_support', 'delete') && <button type="button" disabled={attachmentBusy} onClick={() => deleteAttachment(entry)} className="text-red-700 underline disabled:opacity-50">Delete</button>}</li>)}</ul> : <p className="mt-2 text-sm text-gray-500">No attachments.</p>}
+            {can('ticket_support', 'view') && can('ticket_support', 'edit') && <form onSubmit={uploadAttachment} className="mt-3 space-y-2"><label htmlFor="ticket-attachment" className="block text-sm">Upload PNG, JPEG or PDF (maximum 5 MB)</label><input id="ticket-attachment" type="file" accept="image/png,image/jpeg,application/pdf" onChange={(event) => setAttachmentFile(event.target.files?.[0] || null)} /><button type="submit" disabled={!attachmentFile || attachmentBusy} className="rounded bg-orange-600 px-4 py-2 text-white disabled:opacity-50">Upload</button></form>}
+          </div>
+
+          <div>
+            <h2 className="text-sm font-semibold text-gray-700">Comments</h2>
+            {(ticket.comments || []).length ? <ul className="mt-2 space-y-2">{ticket.comments.map((entry) => <li key={entry._id} className="rounded border bg-gray-50 p-3 text-sm"><p className="whitespace-pre-wrap">{entry.text}</p><time className="text-xs text-gray-500">{new Date(entry.createdAt).toLocaleString()}</time></li>)}</ul> : <p className="mt-2 text-sm text-gray-500">No comments yet.</p>}
+            {can('ticket_support', 'view') && can('ticket_support', 'edit') && <form onSubmit={addComment} className="mt-3 space-y-2"><label className="block text-sm" htmlFor="ticket-comment">Add a comment</label><textarea id="ticket-comment" maxLength={2000} value={comment} onChange={(event) => setComment(event.target.value)} className="w-full rounded border p-2" /><button type="submit" disabled={saving || !comment.trim()} className="rounded bg-orange-600 px-4 py-2 text-white disabled:opacity-50">{saving ? 'Saving…' : 'Add comment'}</button></form>}
+            {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
           </div>
 
         </div>

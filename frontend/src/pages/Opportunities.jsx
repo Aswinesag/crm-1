@@ -1,3 +1,4 @@
+import { usePermissions } from "../permissions/usePermissions.js";
 import React, { useState } from "react";
 import { MdDelete } from "react-icons/md";
 import { FiTrash2 } from "react-icons/fi";
@@ -12,13 +13,13 @@ import { FaEye } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 
 const Opportunities = () => {
+  const { can } = usePermissions();
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
   // Select leads from redux store
   const leads = useSelector((state) => state.leads.leads);
   console.log(leads);
-  const currentUser = useSelector((state) => state.users.currentUser);
 
   const openDeleteModal = (lead) => {
     setLeadToDelete(lead);
@@ -315,7 +316,7 @@ const handleProductChange = (index, field, value) => {
             {/* <option value="Work In Progress">Work In Progress</option> */}
             <option value="Opportunity">Opportunity</option>
             <option value="Enquiry">Enquiry</option>
-            <option value="Quotation">Quotation</option>
+            <option value="Quotation" disabled={!can('quotations', 'edit')}>Quotation</option>
             <option value="Follow-up">Follow-up</option>
             <option value="Converted">Converted</option>
             <option value="Lost">Lost</option>
@@ -337,7 +338,7 @@ const handleProductChange = (index, field, value) => {
               <th className="p-3 border-b border-gray-300 text-start">Status</th>
               <th className="p-3 border-b border-gray-300 text-start">Assigned To</th>
               <th className="p-3 border-b border-gray-300 text-start">Date</th>
-              {currentUser.role === "Super Admin" && (
+              {(
                 <th className="p-3 border-b border-gray-300 text-start">Actions</th>
               )}
             </tr>
@@ -365,6 +366,7 @@ const handleProductChange = (index, field, value) => {
                       className="bg-blue-100 border-2 border-blue-300 rounded-md px-2 py-1 focus:outline-none"
                       value={lead.status}
                       onChange={handleChange(lead)}
+                        disabled={!can('leads', 'edit')}
                     >
                       {/* <option value="Yet to Start">Yet to Start</option> */}
                       {/* <option value="Work In Progress">Work In Progress</option> */}
@@ -383,7 +385,7 @@ const handleProductChange = (index, field, value) => {
                     {lead.createdAt?.split("T")[0]}
                   </td>
                  {/* Actions */}
-{currentUser.role === "Super Admin" && (
+{(
   <td className="p-3 border-b border-gray-300">
     <div className="flex justify-center gap-3 text-lg">
 
@@ -397,12 +399,12 @@ const handleProductChange = (index, field, value) => {
       </Link>
 
       {/* DELETE ICON */}
-      <button
+      {can('leads', 'delete') && <button
         className="text-red-500 hover:text-red-700 transition"
         onClick={() => openDeleteModal(lead)}
       >
         <FiTrash2 />
-      </button>
+      </button>}
 
     </div>
   </td>

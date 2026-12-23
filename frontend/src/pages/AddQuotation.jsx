@@ -7,9 +7,12 @@ import { updateLead } from "../redux/leadSlice.jsx";
 import ksb from '../assets/ksb-logo.png'
 import smie from '../assets/logo.png'
 import floq from '../assets/FloQ-Logo.png'
+import { usePermissions } from '../permissions/usePermissions.js';
 
 
 const AddQuotation = () => {
+    const { can, snapshot } = usePermissions();
+    const canSendQuotation = snapshot?.accessProfile === 'established' && can('leads', 'edit') && can('quotations', 'submit');
     const dispatch = useDispatch();
     const [isOpen,setIsOpen] = useState(false)
     const [sendOpen,setSendOpen] = useState(true)
@@ -461,6 +464,7 @@ const AddQuotation = () => {
     }
 
     const handleSendEmailQuote = async (lid) => {
+        if (!canSendQuotation) return;
         try{
           const send = await axiosInstance.post(`/leads/send-quotation/${lid}`)
           // dispatch(setLeads(send.data))
@@ -2152,7 +2156,7 @@ const AddQuotation = () => {
         
         <div className="flex flex-row mt-5 gap-3 justify-end">
             {/* <button className="px-5 py-3 border-2 border-orange-500 bg-white text-orange-600 rounded-2xl cursor-pointer" onClick={()=>setIsOpen(!isOpen)}>Cancel</button> */}
-            <button className="px-5 py-3 bg-orange-500 text-white rounded-2xl cursor-pointer" onClick={()=>setSendOpen(!sendOpen)} >Send Quotation Email</button>
+            {canSendQuotation && <button className="px-5 py-3 bg-orange-500 text-white rounded-2xl cursor-pointer" onClick={()=>setSendOpen(!sendOpen)} >Send Quotation Email</button>}
         </div>
     </div>
 )}

@@ -4,8 +4,10 @@ import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-ic
 import { IoIosSearch } from "react-icons/io";
 import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
+import { usePermissions } from "../../permissions/usePermissions.js";
 
 const Returns = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [reasonFilter, setReasonFilter] = useState("");
@@ -132,6 +134,7 @@ const Returns = () => {
 
   const handleCreateReturn = (e) => {
     e.preventDefault();
+    if (!can('dispatch', 'create')) return;
     const newReturn = {
       ...formData,
       id: `RET-${String(returns.length + 1).padStart(3, '0')}`,
@@ -164,17 +167,11 @@ const Returns = () => {
   };
 
   const handleDeleteReturn = (id) => {
+    if (!can('dispatch', 'delete')) return;
     if (window.confirm("Are you sure you want to delete this return request?")) {
       setReturns(returns.filter((r) => r.id !== id));
       toast.success("Return request deleted successfully!");
     }
-  };
-
-  const handleStatusChange = (id, newStatus) => {
-    setReturns(returns.map((r) => 
-      r.id === id ? { ...r, returnStatus: newStatus } : r
-    ));
-    toast.success(`Return status updated to ${newStatus}`);
   };
 
   return (
@@ -263,13 +260,13 @@ const Returns = () => {
             ))}
           </select>
 
-          <div
+          {can('dispatch', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Return</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -346,21 +343,15 @@ const Returns = () => {
                     {ret.returnDate}
                   </td>
                   <td className="p-3 border-b border-gray-300">
-                    <select
-                      value={ret.returnStatus}
-                      onChange={(e) => handleStatusChange(ret.id, e.target.value)}
-                      className={`px-2 py-1 rounded-full text-xs font-medium border-0 cursor-pointer focus:outline-none ${
+                    <span
+                      className={`px-2 py-1 rounded-full text-xs font-medium ${
                         ret.returnStatus === "Approved"
                           ? "bg-green-100 text-green-700"
                           : ret.returnStatus === "Pending"
                           ? "bg-yellow-100 text-yellow-700"
                           : "bg-red-100 text-red-700"
                       }`}
-                    >
-                      <option value="Pending">Pending</option>
-                      <option value="Approved">Approved</option>
-                      <option value="Rejected">Rejected</option>
-                    </select>
+                    >{ret.returnStatus}</span>
                   </td>
                   <td className="p-3 border-b border-gray-300">
                     <div className="flex items-center gap-3">
@@ -376,10 +367,11 @@ const Returns = () => {
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
                       />
-                      <FiTrash2
+                      {can('dispatch', 'delete') && <FiTrash2
+                        aria-label="Delete return"
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteReturn(ret.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -399,7 +391,7 @@ const Returns = () => {
       </div>
 
       {/* Create Return Modal */}
-      {showCreateModal && (
+      {showCreateModal && can('dispatch', 'create') && (
         <div className="fixed inset-0 bg-transparent backdrop-blur-md bg-opacity-70 flex justify-center items-center z-50 overflow-y-auto">
           <div className="bg-white p-6 rounded-md max-w-4xl w-full my-8">
             <div className="flex justify-between items-center mb-6">

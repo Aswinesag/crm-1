@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -6,6 +7,7 @@ import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
 
 const ProductionPlanning = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
@@ -239,13 +241,13 @@ const ProductionPlanning = () => {
             <option value="Low">Low</option>
           </select>
 
-          <div
+          {can('production_planning', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Plan</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -321,6 +323,7 @@ const ProductionPlanning = () => {
                     <select
                       value={plan.status}
                       onChange={(e) => handleStatusChange(plan.id, e.target.value)}
+                      disabled={!can('production_planning', 'edit')}
                       className={`px-2 py-1 rounded-full text-xs font-medium border-0 cursor-pointer focus:outline-none ${
                         plan.status === "Completed"
                           ? "bg-green-100 text-green-700"
@@ -340,18 +343,18 @@ const ProductionPlanning = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewPlan(plan)}
                       />
-                      <FiEdit
+                      {can('production_planning', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('production_planning', 'export') && <FiPrinter
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('production_planning', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeletePlan(plan.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -682,12 +685,12 @@ const ProductionPlanning = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('production_planning', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print Plan
-                </button>
+                </button>}
               </div>
             </div>
           </div>

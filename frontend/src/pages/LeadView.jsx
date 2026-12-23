@@ -23,6 +23,7 @@ import {
 
 import {
   updateLeadStatus,
+  updateAssignedToapi,
   addNoteToLeadApi,
   fetchEngineersWithTaskCount,
 } from "../api/fetchdata";
@@ -31,8 +32,10 @@ import { SlNote } from "react-icons/sl";
 import { MdErrorOutline } from "react-icons/md";
 
 import { leadViewConfig } from "../config/leadViewConfig";
+import { usePermissions } from "../permissions/usePermissions.js";
 
 const LeadView = () => {
+  const { can } = usePermissions();
   const { type, id } = useParams();
 
   const config = leadViewConfig[type];
@@ -96,6 +99,7 @@ const [originalProducts, setOriginalProducts] = useState([]);
 
   assignedTo:
     lead.assignedTo || "",
+  engineer_id: lead.engineer_id ? String(lead.engineer_id) : "",
 
   priority:
     lead.priority || "",
@@ -199,7 +203,7 @@ const fieldsChanged =
   }
 
 setIsChanged(
-  fieldsChanged || productsChanged
+  fieldsChanged || productsChanged || (config.editableFields.includes('assignedTo') && fields.engineer_id !== (lead?.engineer_id ? String(lead.engineer_id) : ''))
 );
   }, [
     fields,
@@ -208,6 +212,7 @@ setIsChanged(
     originalProducts,
     config,
     type,
+    lead,
   ]);
 
   // =========================
@@ -276,46 +281,32 @@ const handleProductChange = (
 
       setSaving(true);
 
+      let detailsSaved = false;
       try {
         const payload = {};
 
         config.editableFields.forEach(
           (field) => {
-            payload[field] =
-              fields[field];
+            if (field !== 'assignedTo' && fields[field] !== originalFields[field]) payload[field] = fields[field];
           }
         );
 
-       if (type === "opportunity") {
+       if (type === "opportunity" && JSON.stringify(products) !== JSON.stringify(originalProducts)) {
           payload.products = products;
         }
 
-        const updated =
-          await updateLeadStatus(
-            id,
-            payload
-          );
-
-        dispatch(
-          updateLead({
-            id,
-            changes: updated,
-          })
-        );
-
-        const data =
-          await fetchEngineersWithTaskCount();
-
-        dispatch(
-          setEngineerTaskCounts(
-            data
-          )
-        );
-
-        setOriginalFields(
-          payload
-        );
-        setOriginalProducts(products);
+        if (Object.keys(payload).length) {
+          const updated = await updateLeadStatus(id, payload);
+          dispatch(updateLead({ id, changes: updated }));
+          detailsSaved = true;
+        }
+        const assignmentChanged = config.editableFields.includes('assignedTo') && fields.engineer_id !== (lead?.engineer_id ? String(lead.engineer_id) : '');
+        if (assignmentChanged) {
+          if (!can('leads', 'assign') || !fields.engineer_id) throw new Error('Assignment is not permitted');
+          const updated = await updateAssignedToapi(id, { engineer_id: fields.engineer_id });
+          dispatch(updateLead({ id, changes: updated }));
+        }
+        try { const data = await fetchEngineersWithTaskCount(); dispatch(setEngineerTaskCounts(data)); } catch { /* The update already succeeded. */ }
 
         setIsChanged(false);
 
@@ -324,7 +315,7 @@ const handleProductChange = (
         );
       } catch {
         toast.error(
-          "Update failed!"
+          detailsSaved ? "Details saved, but the assignment failed. Please retry it." : "Update failed!"
         );
       } finally {
         setSaving(false);
@@ -707,15 +698,14 @@ const handleProductChange = (
 
               <select
                 className="p-2 rounded-md border-2 border-orange-400"
-                value={
-                  fields.assignedTo
-                }
-                name="assignedTo"
-                onChange={
-                  handleChange
-                }
+                disabled={!can('leads', 'assign')}
+                value={fields.engineer_id}
+                onChange={(event) => {
+                  const engineer = engineerTaskCounts.find((item) => String(item._id) === event.target.value);
+                  if (engineer) setFields((previous) => ({ ...previous, engineer_id: String(engineer._id), assignedTo: engineer.name }));
+                }}
               >
-                <option value="">
+                <option value="" disabled>
                   Select Engineer
                 </option>
 
@@ -727,12 +717,12 @@ const handleProductChange = (
                     <option
                       key={idx}
                       value={
-                        eng.name
+                        String(eng._id)
                       }
                     >
                       {eng.name} (
                       {
-                        eng.assignedTaskCount
+                        eng.taskCount
                       }
                       )
                     </option>

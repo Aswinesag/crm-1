@@ -4,6 +4,7 @@ import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiCreditCard } from "react
 import { IoIosSearch } from "react-icons/io";
 import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import {
   createRazorpayOrder,
   loadRazorpayCheckout,
@@ -38,6 +39,7 @@ const emptyInvoiceForm = () => ({
 });
 
 const InvoiceManagement = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -315,13 +317,13 @@ const InvoiceManagement = () => {
             <option value="Overdue">Overdue</option>
           </select>
 
-          <div
+          {can('invoices', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Invoice</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -394,7 +396,7 @@ const InvoiceManagement = () => {
                   </td>
                   <td className="p-3 border-b border-gray-300">
                     <div className="flex items-center gap-3">
-                      {["Pending", "Overdue"].includes(invoice.status) && (
+                      {can('customer_payments', 'create') && can('customer_payments', 'submit') && ["Pending", "Overdue"].includes(invoice.status) && (
                         <button
                           type="button"
                           disabled={Boolean(payingInvoiceId)}
@@ -410,18 +412,18 @@ const InvoiceManagement = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewInvoice(invoice)}
                       />
-                      <FiEdit
+                      {can('invoices', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiDownload
+                      />}
+                      {can('invoices', 'export') && <FiDownload
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Download functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('invoices', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteInvoice(invoice.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -884,12 +886,12 @@ const InvoiceManagement = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('invoices', 'export') && <button
                   onClick={() => toast.info("Download functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Download PDF
-                </button>
+                </button>}
               </div>
             </div>
           </div>

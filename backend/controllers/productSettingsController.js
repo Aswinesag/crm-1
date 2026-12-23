@@ -9,7 +9,7 @@ const Warehouse = require("../models/Warehouse");
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const text = (value, max) => String(value ?? "").trim().slice(0, max);
 const status = (value) => value === "Inactive" ? "Inactive" : "Active";
-const validId = (value) => mongoose.isValidObjectId(value);
+const validId = (value) => mongoose.isObjectIdOrHexString(value);
 
 const configs = {
   category: {

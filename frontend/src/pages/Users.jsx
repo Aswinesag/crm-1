@@ -7,9 +7,12 @@ import { Link } from "react-router-dom";
 import { setUsers, selectUsersWithStatus } from "../redux/userSlice.jsx";
 import { useDispatch, useSelector } from "react-redux";
 import axiosInstance from "../api/axiosInstance.jsx";
+import { usePermissions } from "../permissions/usePermissions.js";
+import { roleIdentity, roleLabel } from "../permissions/supportedRoles.js";
 
 const Users = () => {
   const dispatch = useDispatch();
+  const { can, snapshot } = usePermissions();
 
   const [searchUser, setSearchUser] = useState("");
   const [filterRole, setFilterRole] = useState("");
@@ -35,7 +38,7 @@ const Users = () => {
     const matchSearch = u.name
       .toLowerCase()
       .includes(searchUser.toLowerCase());
-    const matchRole = filterRole ? u.role === filterRole : true;
+    const matchRole = filterRole ? roleIdentity(u.role) === filterRole : true;
     return matchSearch && matchRole;
   });
 
@@ -93,19 +96,16 @@ const Users = () => {
             className="border border-gray-300 bg-white rounded-md px-4 py-2 focus:border-orange-500 focus:outline-none"
           >
             <option value="">All Roles</option>
-            <option value="Super Admin">Super Admin</option>
-            <option value="Coordinator">Coordinator</option>
-            <option value="Engineer">Engineer</option>
-            <option value="Admin">Admin</option>
+            {(snapshot?.roles || []).map((role) => <option key={role.key} value={role.key}>{roleLabel(role.key, snapshot.roles)}</option>)}
           </select>
 
           {/* Create User Button */}
-          <Link
+          {can('user_management', 'create') && can('role_permission_settings', 'assign') && <Link
             to="/createuser"
             className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg font-medium whitespace-nowrap"
           >
             + Create User
-          </Link>
+          </Link>}
         </div>
       </div>
 

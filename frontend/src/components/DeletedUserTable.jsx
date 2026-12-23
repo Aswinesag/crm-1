@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { useMemo } from 'react';
 import { FaRegUser } from "react-icons/fa";
 import { Link } from 'react-router-dom';
+import { roleLabel } from '../permissions/supportedRoles.js';
 
 
 const DeletedUserTable = ({users}) => {
@@ -81,17 +82,7 @@ const DeletedUserTable = ({users}) => {
                       <a href={`tel:${u?.phoneNum}`} className="outline-none w-full hover:text-blue-600 hover:underline">{u?.phoneNum}</a>
                     </td>
                     <td className="p-4 border-b border-gray-300">
-                      {u?.role && (
-                        u?.role === "Super Admin" ? (
-                          <p className="bg-fuchsia-100 rounded-3xl text-fuchsia-700 w-23 text-center">Super Admin</p>
-                        ) : u?.role === "Coordinator" ? (
-                          <p className="bg-blue-100 rounded-3xl text-blue-700 w-23 text-center">Coordinator</p>
-                        ) : u?.role === "Engineer" ? (
-                          <p className="bg-green-100 rounded-3xl text-green-700 w-20 text-center">Engineer</p>
-                        ) : u?.role === "Admin" ? (
-                          <p className="rounded-3xl text-orange-600 bg-amber-100 w-15 text-center">Admin</p>
-                        ) : null
-                      )}
+                      {u?.role && <p className="rounded-3xl bg-amber-100 px-2 text-orange-700 text-center">{roleLabel(u.role)}</p>}
                     </td>
                     <td className="p-4 border-b border-gray-300">
                       {u?.isWork ? (

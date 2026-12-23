@@ -9,11 +9,13 @@ const Unit = require("../models/Unit");
 const HsnCode = require("../models/HsnCode");
 
 const text = (value, max) => String(value ?? "").trim().slice(0, max);
-const optionalId = (value) => text(value, 50) || null;
+const optionalId = (value) => value == null || value === "" ? null
+  : typeof value === "string" ? value.trim() || null
+    : mongoose.isObjectIdOrHexString(value) ? value : { invalidId: true };
 const numeric = (value) => value === "" || value == null ? 0 : Number(value);
 const normalizeStatus = (value) => value === "Inactive" ? "Inactive" : "Active";
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const validId = (value) => mongoose.isValidObjectId(value);
+const validId = (value) => mongoose.isObjectIdOrHexString(value);
 
 const configs = {
   product: {

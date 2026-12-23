@@ -13,8 +13,39 @@ const validate = async (body) => {
   if (!Array.isArray(body.items) || !body.items.length) throw Object.assign(new Error("At least one PO item is required"), { statusCode: 400 });
   for (const line of body.items) if (!models[line.itemType] || !mongoose.isValidObjectId(line.item) || !(await models[line.itemType].exists({ _id: line.item }))) throw Object.assign(new Error("Invalid canonical PO item identity"), { statusCode: 400 });
 };
-const createPurchaseOrder = async (req, res) => { try { await validate(req.body); const data = await PurchaseOrder.create({ ...req.body, createdBy: req.user._id }); return res.status(201).json({ success: true, data }); } catch (cause) { return error(res, cause); } };
+// Directly created Purchase Orders always begin as DRAFT.  Approval is a
+// separate, RBAC-protected workflow action and must not be smuggled in through
+// a client-supplied create payload.
+const createPurchaseOrder = async (req, res) => { try { await validate(req.body); const data = await PurchaseOrder.create({ ...req.body, status: "DRAFT", createdBy: req.user._id, approvedBy: null, approvedAt: null, submittedBy: null, submittedAt: null, sourceRequisition: null, sourceRFQ: null, sourceQuotation: null, conversionKey: undefined, billingVersion: 0, __v: 0 }); return res.status(201).json({ success: true, data }); } catch (cause) { return error(res, cause); } };
 const getAllPurchaseOrders = async (req, res) => { try { return res.json({ success: true, data: await populated(PurchaseOrder.find()).sort({ createdAt: -1 }) }); } catch (cause) { return error(res, cause); } };
 const getSinglePurchaseOrder = async (req, res) => { try { const data = await populated(PurchaseOrder.findById(req.params.id)); if (!data) return res.status(404).json({ success: false, message: "Purchase Order not found" }); return res.json({ success: true, data }); } catch (cause) { return error(res, cause); } };
-const updatePOStatus = async (req, res) => { try { const allowed = ["DRAFT", "APPROVED", "SENT", "CANCELLED"]; if (!allowed.includes(req.body.status)) return res.status(400).json({ success: false, message: "Invalid manual Purchase Order status" }); if (req.body.status === "CANCELLED" && await PurchaseBill.exists({ purchaseOrder: req.params.id, status: { $in: ["SUBMITTED", "APPROVED"] } })) return res.status(409).json({ success: false, message: "Cannot cancel Purchase Order because supplier billing depends on it" }); const data = await PurchaseOrder.findOneAndUpdate({ _id: req.params.id, status: { $nin: ["PARTIALLY_RECEIVED", "RECEIVED"] } }, { status: req.body.status }, { new: true, runValidators: true }); if (!data) return res.status(409).json({ success: false, message: "Received Purchase Order status is controlled by GRNs" }); return res.json({ success: true, data }); } catch (cause) { return error(res, cause); } };
+const updatePOStatus = async (req, res) => {
+  try {
+    const status = req.body.status;
+    const sources = { APPROVED: ["DRAFT"], SENT: ["APPROVED"], CANCELLED: ["DRAFT", "APPROVED", "SENT"] };
+    if (!sources[status]) return res.status(400).json({ success: false, message: "Invalid manual Purchase Order status" });
+    const current = await PurchaseOrder.findById(req.params.id).select('+billingVersion');
+    if (!current) return res.status(404).json({ success: false, message: "Purchase Order not found" });
+    if (status === "CANCELLED" && await PurchaseBill.exists({ purchaseOrder: req.params.id, status: { $in: ["SUBMITTED", "APPROVED"] } })) return res.status(409).json({ success: false, message: "Cannot cancel Purchase Order because supplier billing depends on it" });
+    if (!sources[status].includes(current.status)) return res.status(409).json({ success: false, message: "Purchase Order is not eligible for this transition" });
+    // RFQ conversion reserves quantities in several documents. Until a
+    // transactional release exists, cancellation must not strand allocations.
+    if (status === "CANCELLED" && current.sourceRFQ) return res.status(409).json({ success: false, message: "RFQ-generated Purchase Orders require allocation release before cancellation" });
+    if (status === "APPROVED") {
+      if (!mongoose.isValidObjectId(current.createdBy) || !mongoose.isValidObjectId(req.user?._id)) return res.status(409).json({ success: false, message: "Transaction ownership cannot be established" });
+      if (String(current.createdBy) === String(req.user._id)) return res.status(403).json({ success: false, message: "A user cannot approve their own transaction" });
+      if (current.submittedBy && !mongoose.isValidObjectId(current.submittedBy)) return res.status(409).json({ success: false, message: "Transaction ownership cannot be established" });
+      if (current.submittedBy && String(current.submittedBy) === String(req.user._id)) return res.status(403).json({ success: false, message: "A user cannot approve their own transaction" });
+    }
+    const update = { status };
+    if (status === "APPROVED") Object.assign(update, { approvedBy: req.user._id, approvedAt: new Date() });
+    if (status === "SENT") Object.assign(update, { submittedBy: req.user._id, submittedAt: new Date() });
+    const filter = { _id: current._id, status: current.status, __v: current.__v };
+    if (status === "CANCELLED") filter.billingVersion = current.billingVersion;
+    if (status === "APPROVED") { filter.createdBy = current.createdBy; filter.submittedBy = current.submittedBy || null; }
+    const data = await PurchaseOrder.findOneAndUpdate(filter, { $set: update, $inc: { __v: 1 } }, { new: true, runValidators: true });
+    if (!data) return res.status(409).json({ success: false, message: "Purchase Order changed concurrently" });
+    return res.json({ success: true, data });
+  } catch (cause) { return error(res, cause); }
+};
 module.exports = { createPurchaseOrder, getAllPurchaseOrders, getSinglePurchaseOrder, updatePOStatus };

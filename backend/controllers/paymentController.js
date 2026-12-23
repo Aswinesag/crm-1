@@ -1,128 +1,93 @@
-const crypto = require("crypto");
 const mongoose = require("mongoose");
 const Payment = require("../models/Payment");
 const Invoice = require("../models/Invoice");
 const { checkoutSignatureMatches } = require("../utils/razorpaySignatures");
-const { finalizeSuccessfulPayment, reconcilePaymentAttempt, reconcileInvoiceAttempts, getAttemptStaleMinutes, publicPayment } = require("../services/paymentReconciliationService");
+const { finalizeSuccessfulPayment, reconcilePaymentAttempt, publicPayment } = require("../services/paymentReconciliationService");
 const { getRazorpayClient } = require("../services/razorpayClient");
 
-const MAX_PAYMENT_AMOUNT_INR = 10000000;
 const MAX_PAGE_SIZE = 100;
 const cleanText = (value, maxLength) =>
   String(value || "").trim().replace(/[\u0000-\u001F\u007F]/g, "").slice(0, maxLength);
 
-const amountToPaise = (amount) => {
-  const numericAmount = Number(amount);
-  const amountPaise = Math.round(numericAmount * 100);
-  if (
-    !Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > MAX_PAYMENT_AMOUNT_INR ||
-    !Number.isSafeInteger(amountPaise) || Math.abs(amountPaise / 100 - numericAmount) > 1e-9
-  ) return null;
-  return amountPaise;
-};
+const reservationService = require("../services/paymentReservationService");
 
-const invoiceFinancialError = (invoice) => {
-  if (invoice.currency !== "INR") return "Invoice currency is not supported";
-  if (invoice.paymentStatus === "Paid" || invoice.balanceDue === 0) return "Invoice is already paid";
-  if (invoice.amountPaid !== 0 || invoice.balanceDue !== invoice.grandTotal) return "Invoice financial state requires reconciliation";
-  if (!amountToPaise(invoice.balanceDue)) return "Invoice balance is invalid";
-  return null;
-};
+const orderResponse = ({ invoice, payment }) => ({
+  keyId: process.env.RAZORPAY_KEY_ID,
+  orderId: payment.razorpayOrderId,
+  amount: payment.amountPaise,
+  currency: payment.currency,
+  invoiceId: String(invoice._id),
+  invoiceNumber: payment.invoiceNumber,
+  customerName: payment.customerName,
+  customerEmail: payment.customerEmail,
+  customerContact: payment.customerContact,
+});
 
 const createRazorpayOrder = async (req, res) => {
+  if (!req.body || Object.keys(req.body).some((key) => key !== "invoiceId") || !mongoose.isObjectIdOrHexString(req.body.invoiceId)) {
+    return res.status(400).json({ success: false, message: "Only a valid invoiceId is accepted" });
+  }
+  let reserved;
   try {
-    if (!req.body || Object.keys(req.body).some((key) => key !== "invoiceId")) {
-      return res.status(400).json({ success: false, message: "Only invoiceId is accepted" });
-    }
-    if (!mongoose.isValidObjectId(req.body.invoiceId)) {
-      return res.status(400).json({ success: false, message: "Invalid invoice ID" });
-    }
-    const invoice = await Invoice.findById(req.body.invoiceId);
-    if (!invoice) return res.status(404).json({ success: false, message: "Invoice not found" });
-
-    const financialError = invoiceFinancialError(invoice);
-    if (financialError === "Invoice is already paid") return res.status(409).json({ success: false, message: financialError });
-    if (financialError) {
-      console.error("Blocked payment for inconsistent invoice", { invoiceId: String(invoice._id), reason: financialError });
-      return res.status(422).json({ success: false, message: financialError });
-    }
-    if (await Payment.exists({ $or: [{ invoice: invoice._id }, { invoiceNumber: invoice.invoiceNumber }], status: "Paid" })) {
-      console.error("Blocked duplicate payment due to legacy paid record", { invoiceId: String(invoice._id) });
-      return res.status(409).json({ success: false, message: "A successful payment already exists for this invoice" });
-    }
-    const reconciliation = await reconcileInvoiceAttempts(invoice._id);
-    if (reconciliation.outcome === "Paid") {
-      return res.status(409).json({ success: false, code: "INVOICE_ALREADY_PAID", message: "An existing payment was captured and the invoice is now paid" });
-    }
-    if (!reconciliation.retryAllowed) {
-      const message = reconciliation.outcome === "ManualReview"
-        ? "An existing payment requires manual review"
-        : "An existing payment attempt is still active";
-      return res.status(409).json({ success: false, code: "PAYMENT_ATTEMPT_ACTIVE", message, paymentId: reconciliation.attemptId });
-    }
-
-    const amountPaise = amountToPaise(invoice.balanceDue);
-    const receipt = `rcpt_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+    reserved = await reservationService.reserve(req.body.invoiceId, req.user._id);
+    if (reserved.existing) return res.status(200).json({ success: true, data: orderResponse(reserved), idempotent: true });
+    const { invoice, reservation } = reserved;
     const order = await getRazorpayClient().orders.create({
-      amount: amountPaise,
-      currency: "INR",
-      receipt,
+      amount: reservation.amountPaise, currency: reservation.currency, receipt: reservation.receipt,
       notes: { invoiceId: String(invoice._id), invoiceNumber: invoice.invoiceNumber },
     });
-
-    let payment;
-    try {
-      payment = await Payment.create({
-        invoice: invoice._id,
-        invoiceNumber: invoice.invoiceNumber,
-        customerName: invoice.customerName,
-        customerEmail: invoice.customerEmail,
-        customerContact: invoice.customerContact,
-        amount: invoice.balanceDue,
-        amountPaise,
-        currency: invoice.currency,
-        receipt,
-        razorpayOrderId: order.id,
-        status: "Created",
-        reconciliationStatus: "Never",
-        retryAllowed: false,
-        attemptExpiresAt: new Date(Date.now() + getAttemptStaleMinutes() * 60000),
-        createdBy: req.user._id,
-      });
-    } catch (error) {
-      console.error("Payment persistence failed after Razorpay order creation", {
-        invoiceId: String(invoice._id), razorpayOrderId: order.id, message: error.message,
-      });
-      const status = error.code === 11000 ? 409 : 500;
-      return res.status(status).json({
-        success: false,
-        message: status === 409
-          ? "A concurrent payment attempt already exists for this invoice"
-          : "Payment order was created but could not be recorded locally. Do not retry; contact support.",
-      });
-    }
-
-    return res.status(201).json({
-      success: true,
-      data: {
-        keyId: process.env.RAZORPAY_KEY_ID,
-        orderId: payment.razorpayOrderId,
-        amount: payment.amountPaise,
-        currency: payment.currency,
-        invoiceId: String(invoice._id),
-        invoiceNumber: payment.invoiceNumber,
-        customerName: payment.customerName,
-        customerEmail: payment.customerEmail,
-        customerContact: payment.customerContact,
-      },
-    });
+    const attached = await reservationService.attach(invoice._id, reservation.attemptId, order, req.user._id);
+    return res.status(201).json({ success: true, data: orderResponse(attached) });
   } catch (error) {
-    const status = error.statusCode || 502;
-    console.error("Razorpay order creation failed", { message: error.message });
-    return res.status(status).json({
-      success: false,
-      message: status === 503 ? "Payment service is temporarily unavailable" : status < 500 ? error.message : "Unable to create payment order",
-    });
+    if (reserved?.reservation) {
+      try { await reservationService.markUncertain(reserved.invoice._id, reserved.reservation.attemptId); }
+      catch (markError) { console.error("Unable to mark reservation uncertain", { message: markError.message }); }
+    }
+    const status = error.statusCode || 503;
+    console.error("Payment order unavailable", { message: error.message });
+    return res.status(status).json({ success: false, message: status < 500 ? error.message : "Payment outcome may be uncertain. Do not retry without reconciliation." });
+  }
+};
+
+// Receipt search can return containing matches and paginated results. Inspect
+// every page within a bounded limit and never treat no match as proof of absence.
+const discoverOrderId = async (client, receipt) => {
+  const matches = [];
+  for (let page = 0; page < 10; page++) {
+    const response = await client.orders.all({ receipt, count: 100, skip: page * 100 });
+    if (!Array.isArray(response?.items)) throw Object.assign(new Error("Provider order search is unavailable"), { statusCode: 503 });
+    for (const item of response.items) if (item?.receipt === receipt && typeof item.id === "string") matches.push(item.id);
+    if (matches.length > 1) throw Object.assign(new Error("Provider receipt search is ambiguous"), { statusCode: 409 });
+    if (response.items.length < 100) {
+      if (matches.length !== 1) throw Object.assign(new Error("Provider order not established; reservation remains blocked"), { statusCode: 503 });
+      return matches[0];
+    }
+  }
+  throw Object.assign(new Error("Provider order search exceeded the safe page limit"), { statusCode: 503 });
+};
+
+// Fetching and matching a provider order cannot prove an absent order, so it
+// never releases a lock.
+const recoverReservation = async (req, res) => {
+  const body = req.body;
+  const knownOrder = body && Object.keys(body).length === 1 && typeof body.orderId === "string" && /^order_[A-Za-z0-9]+$/.test(body.orderId);
+  const discover = body && Object.keys(body).length === 1 && body.discoverByReceipt === true;
+  if (!mongoose.isObjectIdOrHexString(req.params.invoiceId) || (!knownOrder && !discover)) {
+    return res.status(400).json({ success: false, message: "A valid invoice ID and either provider order ID or receipt discovery are required" });
+  }
+  try {
+    const invoice = await Invoice.findById(req.params.invoiceId);
+    if (!invoice || !invoice.paymentReservation) return res.status(404).json({ success: false, message: "Payment reservation not found" });
+    const client = getRazorpayClient();
+    const orderId = discover ? await discoverOrderId(client, invoice.paymentReservation.receipt) : body.orderId;
+    if (!/^order_[A-Za-z0-9]+$/.test(orderId)) return res.status(409).json({ success: false, message: "Provider order identity is invalid" });
+    const order = await client.orders.fetch(orderId);
+    if (!order || order.id !== orderId) return res.status(409).json({ success: false, message: "Provider order identity does not match the request" });
+    const attached = await reservationService.attach(invoice._id, invoice.paymentReservation.attemptId, order, req.user._id);
+    return res.json({ success: true, data: orderResponse(attached), idempotent: !!attached.existing });
+  } catch (error) {
+    const status = error.statusCode || 503;
+    return res.status(status).json({ success: false, message: status < 500 ? error.message : "Unable to reconcile provider order" });
   }
 };
 
@@ -201,4 +166,4 @@ const getPayments = async (req, res) => {
   }
 };
 
-module.exports = { createRazorpayOrder, verifyRazorpayPayment, reconcilePayment, getPayments };
+module.exports = { createRazorpayOrder, verifyRazorpayPayment, reconcilePayment, recoverReservation, getPayments };

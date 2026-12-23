@@ -10,13 +10,14 @@ const sendError = (res, error) => {
   return res.status(error.statusCode || (error.name === "ValidationError" ? 400 : 500)).json({ success: false, code: error.businessCode, message: error.statusCode || error.name === "ValidationError" ? error.message : "Purchase Bill operation failed" });
 };
 const valid = (id) => mongoose.isValidObjectId(id);
+const safeSearch = (value) => String(value || '').trim().slice(0, 120).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const create = async (req, res) => { try { const data = await service.createDraft(req.body, req.user._id); return res.status(201).json({ success: true, message: "Draft Purchase Bill created", data }); } catch (error) { return sendError(res, error); } };
 const list = async (req, res) => { try {
   const page = Math.max(1, Number(req.query.page) || 1), limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10)); const filter = {};
   if (req.query.supplier && valid(req.query.supplier)) filter.supplier = req.query.supplier; if (req.query.purchaseOrder && valid(req.query.purchaseOrder)) filter.purchaseOrder = req.query.purchaseOrder;
   if (req.query.status) filter.status = req.query.status; if (req.query.matchStatus) filter.matchStatus = req.query.matchStatus;
   if (req.query.from || req.query.to) { filter.invoiceDate = {}; if (req.query.from) filter.invoiceDate.$gte = new Date(req.query.from); if (req.query.to) { const to = new Date(req.query.to); to.setHours(23, 59, 59, 999); filter.invoiceDate.$lte = to; } }
-  if (req.query.search) { const pattern = String(req.query.search).trim(); filter.$or = [{ billNumber: { $regex: pattern, $options: "i" } }, { supplierInvoiceNumber: { $regex: pattern, $options: "i" } }]; }
+  if (req.query.search) { const pattern = safeSearch(req.query.search); filter.$or = [{ billNumber: { $regex: pattern, $options: "i" } }, { supplierInvoiceNumber: { $regex: pattern, $options: "i" } }]; }
   const [data, total] = await Promise.all([populate(PurchaseBill.find(filter)).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), PurchaseBill.countDocuments(filter)]);
   return res.json({ success: true, data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
 } catch (error) { return sendError(res, error); } };

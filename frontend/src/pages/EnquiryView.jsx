@@ -402,7 +402,7 @@ const EnquiryView = () => {
                   >
                     {eng.name} (
                     {
-                      eng.assignedTaskCount
+                      eng.taskCount
                     }
                     )
                   </option>

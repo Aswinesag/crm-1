@@ -1,12 +1,8 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useDispatch } from 'react-redux'
 import axiosInstance from '../api/axiosInstance.jsx'
-import { setUsers } from '../redux/userSlice.jsx'
 import toast, {} from 'react-hot-toast'
 const ForgotPassword = () => {
-
-  const dispatch = useDispatch()
 
   const [loading,setLoading] = useState(false)
 
@@ -18,7 +14,6 @@ const ForgotPassword = () => {
     setLoading(true)
     try{
       const {data} = await axiosInstance.post('/auth/forgot-password',{email})
-      dispatch(setUsers(data.data))
       toast.success(data.message)
       navigate('/login')
     }catch(err){

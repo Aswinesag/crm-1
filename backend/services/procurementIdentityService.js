@@ -25,7 +25,10 @@ const validateCanonicalLines = async (lines) => {
   }
   return result;
 };
-const createRequisition = async (input, userId) => PurchaseRequisition.create({ requisitionNo: input.requisitionNo || `PR-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, department: input.department, requestedBy: userId, priority: String(input.priority || "MEDIUM").toUpperCase(), requiredDate: input.requiredDate || null, justification: input.justification || "", remarks: input.remarks || "", status: input.status === "DRAFT" ? "DRAFT" : "PENDING", items: await validateCanonicalLines(input.items) });
+const createRequisition = async (input, userId) => {
+  const pending = input.status !== "DRAFT";
+  return PurchaseRequisition.create({ requisitionNo: input.requisitionNo || `PR-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, department: input.department, requestedBy: userId, priority: String(input.priority || "MEDIUM").toUpperCase(), requiredDate: input.requiredDate || null, justification: input.justification || "", remarks: input.remarks || "", status: pending ? "PENDING" : "DRAFT", submittedBy: pending ? userId : null, submittedAt: pending ? new Date() : null, items: await validateCanonicalLines(input.items) });
+};
 
 const createRFQFromPR = async (prId, input, userId) => {
   if (!validId(prId)) throw fail("Invalid Purchase Requisition ID");
@@ -71,7 +74,8 @@ const createPOFromRFQ = async (rfqId, input, userId) => {
     const repeat = await PurchaseOrder.findOne({ conversionKey }).session(session); if (repeat) { result = { purchaseOrder: repeat, alreadyCreated: true }; return; }
     const rfq = await RFQ.findById(rfqId).session(session); if (!rfq) throw fail("RFQ not found", 404);
     if (rfq.legacyIdentity || !rfq.items.length || rfq.items.some((line) => !line.itemType || !line.item)) throw fail("Legacy procurement item requires migration before Purchase Order creation", 409);
-    const quote = rfq.quotations.id(input.quotationId); if (!quote) throw fail("Quotation does not belong to this RFQ", 409);
+    if (!["QUOTATION_RECEIVED", "PARTIALLY_ORDERED"].includes(rfq.status)) throw fail("RFQ is not eligible for Purchase Order conversion", 409);
+    const quote = rfq.quotations.id(input.quotationId); if (!quote || !["SUBMITTED", "SELECTED"].includes(quote.status)) throw fail("Quotation does not belong to this RFQ or is not eligible", 409);
     const pr = await PurchaseRequisition.findById(rfq.sourceRequisition).session(session); if (!pr) throw fail("Source Purchase Requisition not found", 409);
     const seen = new Set(), poLines = [];
     for (const allocation of normalized) {
@@ -85,7 +89,7 @@ const createPOFromRFQ = async (rfqId, input, userId) => {
     const allRFQOrdered = rfq.items.every((line) => line.orderedQuantity >= line.requestedQuantity), anyRFQOrdered = rfq.items.some((line) => line.orderedQuantity > 0); rfq.status = allRFQOrdered ? "ORDERED" : anyRFQOrdered ? "PARTIALLY_ORDERED" : rfq.status; quote.status = "SELECTED";
     const allPROrdered = pr.items.every((line) => line.orderedQuantity >= line.requestedQuantity); pr.status = allPROrdered ? "ORDERED" : "PARTIALLY_ORDERED";
     await rfq.save({ session }); await pr.save({ session });
-    const [purchaseOrder] = await PurchaseOrder.create([{ poNumber: input.poNumber || `PO-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, vendorId: quote.vendor, warehouseId: input.warehouseId, items: poLines, deliveryDate: input.deliveryDate || null, paymentTerms: quote.paymentTerms, notes: input.notes || "", status: "APPROVED", createdBy: userId, sourceRequisition: pr._id, sourceRFQ: rfq._id, sourceQuotation: quote._id, conversionKey }], { session }); result = { purchaseOrder, alreadyCreated: false };
+    const [purchaseOrder] = await PurchaseOrder.create([{ poNumber: input.poNumber || `PO-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, vendorId: quote.vendor, warehouseId: input.warehouseId, items: poLines, deliveryDate: input.deliveryDate || null, paymentTerms: quote.paymentTerms, notes: input.notes || "", status: "DRAFT", createdBy: userId, sourceRequisition: pr._id, sourceRFQ: rfq._id, sourceQuotation: quote._id, conversionKey }], { session }); result = { purchaseOrder, alreadyCreated: false };
   }); return result; } finally { await session.endSession(); }
 };
 
