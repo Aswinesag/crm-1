@@ -1,0 +1,7 @@
+import React from 'react';
+
+export default function MatrixTable({ matrix, roleKey, modules, editable = false, pending = {}, onToggle }) {
+  return <div className="overflow-x-auto rounded bg-white shadow"><table className="w-full text-sm"><thead><tr><th className="p-3 text-left">Module</th>{matrix.actions.map((action) => <th className="p-3" key={action.key}>{action.displayName}</th>)}</tr></thead><tbody>
+    {modules.map((module) => <tr key={module.key} className="border-t"><th className="p-3 text-left">{module.displayName}</th>{matrix.actions.map((action) => { const key = `${module.key}:${action.key}`; const original = matrix.decisions.get(`${roleKey}:${module.key}`)?.[action.key]; const allowed = Object.hasOwn(pending, key) ? pending[key] : original; const customized = matrix.overrides?.some((entry) => entry.roleKey === roleKey && entry.moduleKey === module.key && entry.actionKey === action.key); return <td className="p-3 text-center" key={action.key} aria-label={allowed === true ? 'Granted' : allowed === false ? 'Denied' : 'Unavailable'}>{editable && typeof allowed === 'boolean' ? <label title={customized ? 'Customized from workbook' : 'Workbook baseline'}><input type="checkbox" aria-label={`${module.displayName} ${action.displayName}`} checked={allowed} onChange={(event) => onToggle(module.key, action.key, event.target.checked)} />{customized && <span aria-label="Customized"> *</span>}</label> : allowed === true ? '✓' : '—'}</td>; })}</tr>)}
+  </tbody></table></div>;
+}

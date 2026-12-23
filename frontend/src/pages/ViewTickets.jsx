@@ -4,10 +4,16 @@ import { FiEye, FiTrash2 } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
 import { Link } from "react-router-dom";
 import { updateTicketStatus } from "../api/updateTicketStatus";
+import { usePermissions } from "../permissions/usePermissions.js";
+import axiosInstance from '../api/axiosInstance.jsx';
 
 const ViewTickets = () => {
+  const { can } = usePermissions();
   const [tickets, setTickets] = useState([]);
   const [searchTicket, setSearchTicket] = useState("");
+  const [agents, setAgents] = useState([]);
+  const [assignmentError, setAssignmentError] = useState('');
+  const [assigning, setAssigning] = useState('');
 
   useEffect(() => {
     const loadTickets = async () => {
@@ -21,6 +27,28 @@ const ViewTickets = () => {
 
     loadTickets();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (can('ticket_support', 'view') && can('ticket_support', 'assign')) {
+      axiosInstance.get('/tickets/agents').then(({ data }) => { if (active) setAgents(data.data || []); }).catch(() => { if (active) setAssignmentError('Unable to load eligible support agents.'); });
+    }
+    return () => { active = false; };
+  }, [can]);
+
+  const assignAgent = async (id, agentId) => {
+    if (!can('ticket_support', 'view') || !can('ticket_support', 'assign') || !agents.some((agent) => agent._id === agentId)) return;
+    setAssignmentError(''); setAssigning(id);
+    try {
+      await axiosInstance.put(`/tickets/${id}/assignment`, { agentId });
+      // Reassignment can remove this actor's visibility. Clear first so a
+      // failed refresh never retains a now-inaccessible ticket on screen.
+      setTickets([]);
+      setTickets(await fetchTickets());
+    }
+    catch (error) { setAssignmentError(error.response?.data?.message || 'Unable to assign ticket.'); }
+    finally { setAssigning(''); }
+  };
 
   // ✅ Filter tickets
   const filteredTickets = tickets.filter((ticket) =>
@@ -61,6 +89,7 @@ const ViewTickets = () => {
 
   // ✅ Handle Status Change
   const handleStatusChange = async (id, newStatus) => {
+    if (!can('ticket_support', 'edit')) return;
     try {
       // ✅ Update backend
       await updateTicketStatus(id, newStatus);
@@ -146,15 +175,16 @@ const ViewTickets = () => {
         </div>
 
         {/* ✅ RIGHT SIDE CREATE BUTTON */}
-        <Link
+        {can('ticket_support', 'create') && <Link
           to="/ticket"
           className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg font-medium whitespace-nowrap"
         >
           + Create Ticket
-        </Link>
+        </Link>}
       </div>
 
       {/* ✅ Table */}
+      {assignmentError && <p role="alert" className="mt-3 text-sm text-red-700">{assignmentError}</p>}
       <div className="bg-white rounded-xl shadow overflow-x-auto mt-5">
         <table className="w-full text-sm text-left">
           <thead className="bg-gray-100 text-gray-600 uppercase text-xs">
@@ -164,6 +194,7 @@ const ViewTickets = () => {
               <th className="p-3">Image</th>
               <th className="p-3">Description</th>
               <th className="p-3">User</th>
+              <th className="p-3">Assigned agent</th>
               <th className="p-3">Status</th>
               <th className="p-3">Date</th>
               <th className="p-3 text-center">Action</th>
@@ -174,7 +205,7 @@ const ViewTickets = () => {
             {filteredTickets.length === 0 ? (
               <tr>
                 <td
-                  colSpan="8"
+                  colSpan="9"
                   className="text-center py-10 text-gray-400"
                 >
                   No tickets found
@@ -227,10 +258,21 @@ const ViewTickets = () => {
                     {ticket.user?.name || "Unknown"}
                   </td>
 
+                  <td className="p-3 text-gray-700">
+                    {can('ticket_support', 'view') && can('ticket_support', 'assign') ? (
+                      <select aria-label={`Assign agent for ${ticket.title}`} className="border rounded-md px-2 py-1 text-xs" value={ticket.assignedAgent || ''} disabled={assigning === ticket._id} onChange={(event) => assignAgent(ticket._id, event.target.value)}>
+                        <option value="" disabled>Unassigned</option>
+                        {ticket.assignedAgent && !agents.some((agent) => agent._id === ticket.assignedAgent) && <option value={ticket.assignedAgent}>Previously assigned agent</option>}
+                        {agents.map((agent) => <option key={agent._id} value={agent._id}>{agent.name}</option>)}
+                      </select>
+                    ) : (ticket.assignedAgent ? 'Assigned' : 'Unassigned')}
+                  </td>
+
                   {/* ✅ Status */}
                   <td className="p-3">
                     <select
                       className="border rounded-md px-2 py-1 text-xs"
+                      disabled={!can('ticket_support', 'edit')}
                       value={ticket.status}
                       onChange={(e) =>
                         handleStatusChange(
@@ -259,9 +301,9 @@ const ViewTickets = () => {
                         </button>
                       </Link>
 
-                      <button className="text-red-500 hover:text-red-700">
+                      {can('ticket_support', 'delete') && <button className="text-red-500 hover:text-red-700">
                         <FiTrash2 />
-                      </button>
+                      </button>}
                     </div>
                   </td>
                 </tr>

@@ -1,12 +1,13 @@
 // models/User.js
 const mongoose = require('mongoose');
 const bcrypt   = require('bcryptjs');
+const { ROLES, LEGACY_ROLE_ALIASES } = require('../services/rbacRegistryService');
 
 const userSchema = new mongoose.Schema({
   name:           { type: String, required: true },
   email:          { type: String, required: true, unique: true },
   password:       { type: String, required: true, select: false },
-  role:           { type: String, enum: ['Super Admin','Admin','Coordinator','Engineer'], required: true },
+  role:           { type: String, enum: [...LEGACY_ROLE_ALIASES.map((item) => item.legacyRole), ...ROLES.map((item) => item.key)], required: true },
   avatar:         { type: String, default: '' },
   isWork:         { type: Boolean, default: true },
   phoneNum:       { type: String, required: true },
@@ -16,6 +17,9 @@ const userSchema = new mongoose.Schema({
   leadsCreated:   { type: Number, default: 0 },
   lastLogin:      { type: Date },
   userDeleted:    { type: Boolean, default: false },
+  sessionVersion: { type: Number, default: 0, min: 0 },
+  // A transactional write coordinates new Lead assignments with account changes.
+  assignmentGuardVersion: { type: Number, default: 0, select: false },
   resetPasswordTokenHash: { type: String, select: false },
   resetPasswordExpiresAt: { type: Date, select: false }
 },{timestamps: true});

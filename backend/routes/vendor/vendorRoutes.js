@@ -1,12 +1,14 @@
 const express = require('express');
-const { protect, restrictTo } = require('../../middleware/auth');
+const { protect } = require('../../middleware/auth');
+const { authorize } = require('../../middleware/authorize');
+const { requireCompanySourceScopes } = require('../../middleware/requireCompanySourceScopes');
 const blockLegacyMaterialWrites = require('../../middleware/blockLegacyMaterialWrites');
 const { createVendor, getAllVendors, getVendorById, updateVendor, deleteVendor } = require('../../controllers/vendor/vendorController');
 
 const router = express.Router();
-router.use(protect, restrictTo('Super Admin', 'Admin', 'Coordinator'));
-router.route('/').get(getAllVendors).post(createVendor);
-router.route('/:id').get(getVendorById).put(updateVendor).delete(restrictTo('Super Admin', 'Admin'), deleteVendor);
-router.put('/:vendorId/materials', blockLegacyMaterialWrites);
+router.use(protect);
+router.route('/').get(authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), getAllVendors).post(authorize('suppliers', 'create'), requireCompanySourceScopes('vendor'), createVendor);
+router.route('/:id').get(authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), getVendorById).put(authorize('suppliers', 'edit'), requireCompanySourceScopes('vendor'), updateVendor).delete(authorize('suppliers', 'delete'), requireCompanySourceScopes('vendor'), deleteVendor);
+router.put('/:vendorId/materials', authorize('suppliers', 'edit'), blockLegacyMaterialWrites);
 
 module.exports = router;

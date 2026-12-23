@@ -13,6 +13,8 @@ const productSchema = new mongoose.Schema({
 }, { _id: true });
 
 const leadSchema = new mongoose.Schema({
+  // Write-conflict guard for scoped related-resource mutations.
+  scopeGuardVersion: { type: Number, default: 0, select: false },
   name: { type: String, required: true, trim: true, maxlength: 160, index: true },
   firstName: { type: String, required: true, trim: true, maxlength: 80 },
   lastName: { type: String, required: true, trim: true, maxlength: 80 },

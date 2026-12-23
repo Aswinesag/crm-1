@@ -50,11 +50,12 @@ const validateAuthoritativePayment = (payment, { amountPaise, currency }) => {
   }
 };
 
-const markWebhookProcessed = async (webhookEventId, session) => {
+const markWebhookProcessed = async (webhookEventId, webhookLeaseToken, session) => {
   if (!webhookEventId) return;
+  if (!webhookLeaseToken) throw new ReconciliationError("Webhook event processing lease is required", 409, false);
   const result = await RazorpayWebhookEvent.updateOne(
-    { _id: webhookEventId, status: "Processing" },
-    { $set: { status: "Processed", processedAt: new Date(), processingError: "", leaseUntil: null } },
+    { _id: webhookEventId, status: "Processing", leaseToken: webhookLeaseToken },
+    { $set: { status: "Processed", processedAt: new Date(), processingError: "", leaseUntil: null, leaseToken: "" } },
     { session }
   );
   if (result.modifiedCount !== 1) {
@@ -69,6 +70,7 @@ const finalizeSuccessfulPayment = async ({
   currency,
   paidAt = new Date(),
   webhookEventId = null,
+  webhookLeaseToken = null,
 }) => {
   const session = await mongoose.startSession();
   let result;
@@ -76,43 +78,38 @@ const finalizeSuccessfulPayment = async ({
   try {
     await session.withTransaction(async () => {
       const payment = await Payment.findOne({ razorpayOrderId: orderId }).session(session);
-      if (!payment) throw new ReconciliationError("No local payment exists for this Razorpay order", 404);
+      if (!payment) throw new ReconciliationError("No local payment exists for this Razorpay order", 404, false);
 
       validateAuthoritativePayment(payment, { amountPaise, currency });
       if (payment.status === "Paid") {
         if (payment.razorpayPaymentId !== paymentId) {
           throw new ReconciliationError("Payment order is already linked to another payment");
         }
+        if (!payment.invoice) throw new ReconciliationError("Legacy payment has no invoice and requires reconciliation", 422);
         if (payment.invoice) {
           const invoice = await Invoice.findById(payment.invoice).session(session);
-          if (!invoice || invoice.paymentStatus !== "Paid" || invoice.balanceDue !== 0 || invoice.amountPaid !== payment.amount) {
+          if (!invoice || invoice.paymentStatus !== "Paid" || invoice.balanceDue !== 0 || invoice.amountPaid !== payment.amount || invoice.currency !== payment.currency || (payment.reservationId && (!invoice.paymentReservation || String(invoice.paymentReservation.attemptId) !== String(payment.reservationId) || invoice.paymentReservation.state !== 'Completed' || invoice.paymentReservation.orderId !== orderId))) {
             throw new ReconciliationError("Paid payment and linked invoice require reconciliation", 422);
           }
         }
         idempotent = true;
         result = payment;
-        await markWebhookProcessed(webhookEventId, session);
+        await markWebhookProcessed(webhookEventId, webhookLeaseToken, session);
         return;
       }
 
-      if (!payment.invoice) {
-        const updatedLegacy = await Payment.findOneAndUpdate(
-          { _id: payment._id, status: { $in: ["Created", "Retryable"] }, razorpayPaymentId: { $exists: false } },
-          { $set: { razorpayPaymentId: paymentId, status: "Paid", signatureVerified: true, verifiedAt: paidAt, paidAt, lastVerificationError: "", reconciliationStatus: "Captured", retryAllowed: false, retryReason: "", lastReconciledAt: new Date() }, $inc: { verificationAttempts: 1 } },
-          { new: true, runValidators: true, session }
-        );
-        if (!updatedLegacy) throw new ReconciliationError("Payment was concurrently finalized", 409, false);
-        result = updatedLegacy;
-        await markWebhookProcessed(webhookEventId, session);
-        return;
-      }
+      if (!payment.invoice) throw new ReconciliationError("Legacy payment has no invoice and requires reconciliation", 422);
 
       const invoice = await Invoice.findById(payment.invoice).session(session);
       if (!invoice) throw new ReconciliationError("Linked invoice not found", 422);
-      if (invoice.paymentStatus === "Paid" || invoice.amountPaid !== 0 ||
-          invoice.balanceDue !== payment.amount || invoice.grandTotal !== payment.amount) {
+      if (invoice.paymentStatus === "Paid" || invoice.amountPaid !== 0 || invoice.currency !== payment.currency ||
+          invoice.balanceDue !== payment.amount || invoice.grandTotal !== payment.amount || Math.round(payment.amount * 100) !== payment.amountPaise) {
         throw new ReconciliationError("Invoice financial state requires reconciliation", 422);
       }
+      const reservation = invoice.paymentReservation;
+      if (payment.reservationId) {
+        if (!reservation || String(reservation.attemptId) !== String(payment.reservationId) || reservation.state !== "Ready" || reservation.orderId !== orderId || reservation.amountPaise !== payment.amountPaise || reservation.currency !== payment.currency) throw new ReconciliationError("Payment reservation requires reconciliation", 422);
+      } else if (reservation) throw new ReconciliationError("Legacy payment conflicts with invoice reservation", 422);
 
       const paidPayment = await Payment.findOneAndUpdate(
         { _id: payment._id, status: { $in: ["Created", "Retryable"] }, razorpayPaymentId: { $exists: false } },
@@ -122,14 +119,14 @@ const finalizeSuccessfulPayment = async ({
       if (!paidPayment) throw new ReconciliationError("Payment was concurrently finalized", 409, false);
 
       const paidInvoice = await Invoice.findOneAndUpdate(
-        { _id: invoice._id, paymentStatus: { $in: ["Unpaid", "Overdue"] }, amountPaid: 0, balanceDue: payment.amount },
-        { $set: { amountPaid: payment.amount, balanceDue: 0, paymentStatus: "Paid", lastPaymentDate: paidAt }, $addToSet: { paymentReferences: payment._id } },
+        { _id: invoice._id, __v: invoice.__v, paymentStatus: { $in: ["Unpaid", "Overdue"] }, amountPaid: 0, balanceDue: payment.amount, currency: payment.currency, ...(payment.reservationId ? { 'paymentReservation.attemptId': payment.reservationId, 'paymentReservation.state': 'Ready', 'paymentReservation.orderId': orderId } : { paymentReservation: null }) },
+        { $set: { amountPaid: payment.amount, balanceDue: 0, paymentStatus: "Paid", lastPaymentDate: paidAt, ...(payment.reservationId ? { 'paymentReservation.state': 'Completed' } : {}) }, $addToSet: { paymentReferences: payment._id }, $inc: { __v: 1 } },
         { new: true, runValidators: true, session }
       );
       if (!paidInvoice) throw new ReconciliationError("Invoice was concurrently modified", 409, false);
       await applySubscriptionPayment({ invoice: paidInvoice, payment: paidPayment, paidAt, session });
       result = paidPayment;
-      await markWebhookProcessed(webhookEventId, session);
+      await markWebhookProcessed(webhookEventId, webhookLeaseToken, session);
     });
     return { payment: result, idempotent };
   } catch (error) {
@@ -223,6 +220,10 @@ const reconcilePaymentAttempt = async (paymentId, options = {}) => {
   const expiresAt = payment.attemptExpiresAt || new Date(payment.createdAt.getTime() + getAttemptStaleMinutes() * 60000);
   const staleWithNoPayments = associated.length === 0 && now >= expiresAt;
   if (failedOnly || staleWithNoPayments) {
+    if (payment.reservationId) {
+      payment = await markReconciliation(payment._id, { reconciliationStatus: "ManualReview", retryAllowed: false, retryReason: "Provider order remains reserved; manual reconciliation is required" });
+      return { outcome: "ManualReview", payment, retryAllowed: false };
+    }
     const reason = failedOnly ? "All Razorpay payment attempts failed" : "No Razorpay payment was found before the attempt expired";
     payment = await Payment.findOneAndUpdate(
       { _id: payment._id, status: { $in: ["Created", "Retryable"] } },

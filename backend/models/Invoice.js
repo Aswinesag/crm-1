@@ -47,6 +47,20 @@ const invoiceSchema = new mongoose.Schema(
     currency: { type: String, enum: ["INR"], default: "INR", immutable: true },
     lastPaymentDate: { type: Date, default: null },
     paymentReferences: [{ type: mongoose.Schema.Types.ObjectId, ref: "Payment" }],
+    // An uncertain external order is never expired automatically: its outcome
+    // must be established before this invoice can be changed or paid again.
+    paymentReservation: {
+      type: new mongoose.Schema({
+        attemptId: { type: mongoose.Schema.Types.ObjectId, required: true },
+        receipt: { type: String, required: true },
+        amountPaise: { type: Number, required: true },
+        currency: { type: String, required: true },
+        invoiceVersion: { type: Number, required: true },
+        state: { type: String, enum: ["Creating", "Uncertain", "Ready", "Completed"], required: true },
+        orderId: { type: String, default: "" },
+      }, { _id: false }),
+      default: null,
+    },
     invoiceType: { type: String, enum: ["Standard", "Subscription", "SubscriptionRenewal"], default: "Standard", index: true },
     subscriptionPlan: { type: mongoose.Schema.Types.ObjectId, ref: "SubscriptionPlan", default: null },
     subscription: { type: mongoose.Schema.Types.ObjectId, ref: "Subscription", default: null, index: true },

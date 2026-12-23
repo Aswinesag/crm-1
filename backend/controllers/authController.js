@@ -1,14 +1,17 @@
 const User = require('../models/User');
-const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const sendEmail = require('../utils/sendEmail');
+const { isRuntimeRoleSupported } = require('../services/roleAvailabilityService');
+const { loadAuthorizationContext } = require('../services/authorizationService');
+const {
+  AuthConfigurationError,
+  isActiveAccount,
+  issueSessionToken,
+  sessionVersionOf,
+} = require('../utils/authSession');
 
 // Generate JWT Token
-const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET || 'your-secret-key', {
-    expiresIn: '30d',
-  });
-};
+const generateToken = (user) => issueSessionToken(user);
 
 // @desc    Login user
 // @route   POST /api/auth/login
@@ -17,45 +20,33 @@ const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    console.log('Login attempt:', { email, password: '***' });
-
     // Validate email & password
     if (!email || !password) {
-      console.log('Missing email or password');
       return res.status(400).json({ message: 'Please provide email and password' });
     }
 
     // Check for user
     const user = await User.findOne({ email }).select('+password');
     
-    console.log('User found:', !!user);
-    
-    if (!user) {
-      console.log('User not found');
+    if (!isActiveAccount(user) || !isRuntimeRoleSupported(user.role)) {
       return res.status(401).json({ message: 'Invalid credentials' });
-    }
-
-    // Check if user is deleted
-    if (user.userDeleted) {
-      console.log('User deleted');
-      return res.status(401).json({ message: 'User account has been deleted' });
     }
 
     // Check password
     const isMatch = await user.verifyPassword(password);
-    console.log('Password match:', isMatch);
 
     if (!isMatch) {
-      console.log('Password mismatch');
       return res.status(401).json({ message: 'Invalid credentials' });
     }
+    const context = await loadAuthorizationContext({ user });
+    if (!context.allowed) return res.status(context.status === 503 ? 503 : 401).json({ message: context.status === 503 ? 'Authorization service unavailable' : 'Invalid credentials' });
 
     // Update last login
     user.lastLogin = Date.now();
     await user.save();
 
     // Generate token
-    const token = generateToken(user._id);
+    const token = generateToken(user);
 
     res.status(200).json({
       success: true,
@@ -73,7 +64,10 @@ const login = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('Login error:', error);
+    if (error instanceof AuthConfigurationError) {
+      return res.status(503).json({ message: 'Authentication service unavailable' });
+    }
+    console.error('Login failed');
     res.status(500).json({ message: 'Server error during login' });
   }
 };
@@ -83,6 +77,13 @@ const login = async (req, res) => {
 // @access  Private
 const logout = async (req, res) => {
   try {
+    if (req.user?._id) {
+      await User.updateOne(
+        { _id: req.user._id, userDeleted: { $ne: true } },
+        { $inc: { sessionVersion: 1 } }
+      );
+      req.app?.get('socketSecurity')?.revokeUser(req.user._id);
+    }
     res.status(200).json({
       success: true,
       message: 'Logged out successfully',
@@ -97,11 +98,9 @@ const logout = async (req, res) => {
 // @access  Private
 const getMe = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id);
-
     res.status(200).json({
       success: true,
-      data: user,
+      data: req.user,
     });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
@@ -116,7 +115,7 @@ const forgotPassword = async (req, res) => {
     const email = String(req.body.email || '').trim().toLowerCase();
     const genericMessage = 'If an active account matches this email, a password-reset link has been sent.';
     if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
-    const user = await User.findOne({ email, userDeleted: { $ne: true } }).select('+resetPasswordTokenHash +resetPasswordExpiresAt');
+    const user = await User.findOne({ email, userDeleted: { $ne: true }, isWork: { $ne: false } }).select('+resetPasswordTokenHash +resetPasswordExpiresAt');
     if (!user) return res.status(200).json({ success: true, message: genericMessage });
 
     const token = crypto.randomBytes(32).toString('hex');
@@ -149,12 +148,14 @@ const resetPassword = async (req, res) => {
     if (!password || String(password).length < 8) return res.status(400).json({ success: false, message: 'Password must be at least 8 characters long' });
     if (!id || !token) return res.status(400).json({ success: false, message: 'Invalid password reset link' });
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const user = await User.findOne({ _id: id, userDeleted: { $ne: true }, resetPasswordTokenHash: tokenHash, resetPasswordExpiresAt: { $gt: new Date() } }).select('+password +resetPasswordTokenHash +resetPasswordExpiresAt');
+    const user = await User.findOne({ _id: id, userDeleted: { $ne: true }, isWork: { $ne: false }, resetPasswordTokenHash: tokenHash, resetPasswordExpiresAt: { $gt: new Date() } }).select('+password +resetPasswordTokenHash +resetPasswordExpiresAt');
     if (!user) return res.status(400).json({ success: false, message: 'This password reset link is invalid or has expired' });
     user.password = password;
     user.resetPasswordTokenHash = undefined;
     user.resetPasswordExpiresAt = undefined;
+    user.sessionVersion = sessionVersionOf(user) + 1;
     await user.save();
+    req.app?.get('socketSecurity')?.revokeUser(user._id);
     res.status(200).json({ success: true, message: 'Password reset successful. You can now sign in.' });
   } catch (error) {
     res.status(500).json({ message: 'Server error' });

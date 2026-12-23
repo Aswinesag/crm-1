@@ -1,9 +1,13 @@
 const express = require("express");
 
 const router = express.Router();
+const { protect } = require('../middleware/auth');
+const { authorize } = require('../middleware/authorize');
 const blockLegacyMaterialWrites = require("../middleware/blockLegacyMaterialWrites");
 
 
+
+router.use(protect);
 
 // =============================================
 // IMPORT CONTROLLERS
@@ -26,7 +30,7 @@ const {
 // CREATE VENDOR-MATERIAL LINK
 // =============================================
 // POST /api/vendor-materials
-router.post("/", blockLegacyMaterialWrites);
+router.post("/", authorize('suppliers', 'create'), blockLegacyMaterialWrites);
 
 
 
@@ -34,7 +38,7 @@ router.post("/", blockLegacyMaterialWrites);
 // GET ALL VENDOR-MATERIAL LINKS
 // =============================================
 // GET /api/vendor-materials
-router.get("/", getAllVendorMaterials);
+router.get("/", authorize('suppliers', 'view'), getAllVendorMaterials);
 
 
 
@@ -44,7 +48,7 @@ router.get("/", getAllVendorMaterials);
 // GET /api/vendor-materials/material/:materialId
 router.get(
   "/material/:materialId",
-  getVendorsByMaterial
+  authorize('suppliers', 'view'), getVendorsByMaterial
 );
 
 
@@ -55,7 +59,7 @@ router.get(
 // GET /api/vendor-materials/vendor/:vendorId
 router.get(
   "/vendor/:vendorId",
-  getMaterialsByVendor
+  authorize('suppliers', 'view'), getMaterialsByVendor
 );
 
 
@@ -64,7 +68,7 @@ router.get(
 // GET SINGLE VENDOR-MATERIAL LINK
 // =============================================
 // GET /api/vendor-materials/:id
-router.get("/:id", getSingleVendorMaterial);
+router.get("/:id", authorize('suppliers', 'view'), getSingleVendorMaterial);
 
 
 
@@ -72,7 +76,7 @@ router.get("/:id", getSingleVendorMaterial);
 // UPDATE VENDOR-MATERIAL LINK
 // =============================================
 // PUT /api/vendor-materials/:id
-router.put("/:id", blockLegacyMaterialWrites);
+router.put("/:id", authorize('suppliers', 'edit'), blockLegacyMaterialWrites);
 
 
 
@@ -80,7 +84,7 @@ router.put("/:id", blockLegacyMaterialWrites);
 // DELETE VENDOR-MATERIAL LINK
 // =============================================
 // DELETE /api/vendor-materials/:id
-router.delete("/:id", blockLegacyMaterialWrites);
+router.delete("/:id", authorize('suppliers', 'delete'), blockLegacyMaterialWrites);
 
 
 

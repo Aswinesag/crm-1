@@ -1,17 +1,21 @@
 import React, { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { FiUserPlus, FiUploadCloud } from "react-icons/fi";
+import { FiUserPlus } from "react-icons/fi";
 import { useDispatch } from 'react-redux'
 import toast from 'react-hot-toast';
 import axiosInstance from '../api/axiosInstance.jsx';
 import { postUser } from '../redux/userSlice.jsx'
 import { fetchEngineersWithTaskCount } from '../api/fetchdata.jsx';
 import { setEngineerTaskCounts } from '../redux/leadSlice.jsx';
+import { roleLabel } from '../permissions/supportedRoles.js';
+import { usePermissions } from '../permissions/usePermissions.js';
 
 const CreateUser = () => {
 
   const dispatch = useDispatch()
   const navigate = useNavigate()
+  const { can, snapshot } = usePermissions()
+  const assignableRoles = snapshot?.assignableRoles || [];
 
   const [newUser, setNewUser] = useState({
     name: "",
@@ -21,67 +25,33 @@ const CreateUser = () => {
     phoneNum: "",
     status: "Active",
     tasks: "",
-    location: "",
-    profileImage: null
+    location: ""
   })
 
-  const [preview, setPreview] = useState(null)
   const [loading, setLoading] = useState(false)
 
   const validateEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
   const validatePass = (password) => /^(?=.*[A-Z])(?=.*\d).{6,}$/.test(password)
 
-  const handleImageChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      if (file.size > 2 * 1024 * 1024) {
-        toast.error("Image must be less than 2MB");
-        return;
-      }
-      setNewUser({ ...newUser, profileImage: file });
-      setPreview(URL.createObjectURL(file));
-    }
-  };
-
-  const uploadToCloudinary = async (file) => {
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("upload_preset", "crm_un");
-
-    const res = await fetch(
-      "https://api.cloudinary.com/v1_1/drnz6tpox/image/upload",
-      { method: "POST", body: formData }
-    );
-
-    const data = await res.json();
-
-    if (!res.ok) throw new Error(data.error?.message || "Upload failed");
-
-    return data.secure_url;
-  };
-
   const addUser = async () => {
+    if (!can('user_management', 'view') || !can('user_management', 'create') || !can('role_permission_settings', 'assign')) return;
+    if (!assignableRoles.includes(newUser.role)) return toast.error('Select an available role');
     if (!validateEmail(newUser.email)) return toast.error("Invalid email");
     if (!validatePass(newUser.password)) return toast.error("Weak password");
 
     setLoading(true);
 
     try {
-      let imageUrl = "";
-
-      if (newUser.profileImage) {
-        imageUrl = await uploadToCloudinary(newUser.profileImage);
-      }
-
       const { data } = await axiosInstance.post("/users", {
-        ...newUser,
-        avatar: imageUrl,
+        name: newUser.name, email: newUser.email, password: newUser.password,
+        role: newUser.role, phoneNum: newUser.phoneNum, location: newUser.location,
       });
 
       dispatch(postUser(data));
 
-      const engineers = await fetchEngineersWithTaskCount();
-      dispatch(setEngineerTaskCounts(engineers));
+      if (can('leads', 'view')) {
+        try { const engineers = await fetchEngineersWithTaskCount(); dispatch(setEngineerTaskCounts(engineers)); } catch { /* User creation already succeeded. */ }
+      }
 
       toast.success(data.message);
       navigate("/users");
@@ -108,21 +78,6 @@ const CreateUser = () => {
 
         {/* LEFT PANEL */}
         <div className="bg-gradient-to-br from-orange-500 to-orange-600 text-white p-8 flex flex-col items-center justify-center">
-
-          <div className="w-32 h-32 rounded-full overflow-hidden border-4 border-white shadow-lg mb-4">
-            {preview ? (
-              <img src={preview} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-white/20">
-                <FiUploadCloud size={30} />
-              </div>
-            )}
-          </div>
-
-          <label className="cursor-pointer text-sm underline">
-            Upload Photo
-            <input type="file" onChange={handleImageChange} className="hidden" />
-          </label>
 
           <p className="mt-6 text-center text-sm opacity-80">
             Add user details and assign responsibilities.
@@ -151,7 +106,8 @@ const CreateUser = () => {
             <Select label="Role"
               value={newUser.role}
               onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
-              options={["Coordinator", "Engineer", "Admin"]}
+              options={assignableRoles}
+              formatOption={(role) => roleLabel(role, snapshot?.roles)}
             />
 
             <Select label="Status"
@@ -224,7 +180,7 @@ const Input = ({ label, ...props }) => (
   </div>
 )
 
-const Select = ({ label, options = [], ...props }) => (
+const Select = ({ label, options = [], formatOption = (value) => value, ...props }) => (
   <div>
     <label className="text-sm font-medium text-gray-600">{label}</label>
     <select
@@ -233,7 +189,7 @@ const Select = ({ label, options = [], ...props }) => (
     >
       <option value="">Select {label}</option>
       {options.map((opt, i) => (
-        <option key={i} value={opt}>{opt}</option>
+        <option key={i} value={opt}>{formatOption(opt)}</option>
       ))}
     </select>
   </div>

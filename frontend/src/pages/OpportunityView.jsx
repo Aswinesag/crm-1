@@ -430,7 +430,7 @@ const OpportunityView = () => {
                   >
                     {eng.name} (
                     {
-                      eng.assignedTaskCount
+                        eng.taskCount
                     }
                     )
                   </option>

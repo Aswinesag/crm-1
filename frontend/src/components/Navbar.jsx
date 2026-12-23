@@ -9,8 +9,12 @@ import NotificationPopup from "./NotificationPopup";
 import { markAllNotificationsRead } from "../redux/logSclice";
 import { markAllLogsAsReadApi } from "../api/fetchdata";
 import { getLogout } from "../redux/userSlice";
+import axiosInstance from "../api/axiosInstance.jsx";
+import { disconnectSocket } from "../api/socketIO.jsx";
+import { usePermissions } from "../permissions/usePermissions.js";
 
 const Navbar = ({ menuOpen, setMenuOpen }) => {
+  const { can, snapshot } = usePermissions();
   const [openProfile, setOpenProfile] = useState(false);
   const [openNotifications, setOpenNotifications] = useState(false);
 
@@ -42,7 +46,7 @@ const Navbar = ({ menuOpen, setMenuOpen }) => {
     const willOpen = !openNotifications;
     setOpenNotifications(willOpen);
 
-    if (willOpen && me?._id) {
+    if (willOpen && me?._id && snapshot?.accessProfile === 'established' && can('audit_log', 'edit')) {
       try {
         await markAllLogsAsReadApi(me._id);
         dispatch(markAllNotificationsRead(me._id));
@@ -64,10 +68,17 @@ const Navbar = ({ menuOpen, setMenuOpen }) => {
   };
 
   // 🔴 Logout
-  const handleLogout = () => {
-    dispatch(getLogout());
-    localStorage.removeItem("token");
-    navigate("/login");
+  const handleLogout = async () => {
+    try {
+      await axiosInstance.post("/auth/logout");
+    } catch (_) {
+      // Local logout must still complete if the current session has already expired.
+    } finally {
+      disconnectSocket();
+      dispatch(getLogout());
+      localStorage.removeItem("token");
+      navigate("/login");
+    }
   };
 
   return (
@@ -86,7 +97,7 @@ const Navbar = ({ menuOpen, setMenuOpen }) => {
         <div className="flex gap-4 items-center relative">
 
           {/* 🎫 Support Ticket Icon */}
-          <div
+          {can('ticket_support', 'view') && <div
             onClick={handleTicketClick}
             className="p-2 bg-orange-100 text-orange-500 rounded-full cursor-pointer hover:bg-orange-500 hover:text-white transition duration-300 relative group"
           >
@@ -96,10 +107,10 @@ const Navbar = ({ menuOpen, setMenuOpen }) => {
             <span className="absolute bottom-[-30px] left-1/2 transform -translate-x-1/2 text-xs bg-black text-white px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition whitespace-nowrap">
               Tickets
             </span>
-          </div>
+          </div>}
 
           {/* 🔔 Notifications */}
-          <div
+          {snapshot?.accessProfile === 'established' && can('audit_log', 'view') && <div
             className="p-2 bg-orange-100 text-orange-500 rounded-full cursor-pointer hover:bg-orange-500 hover:text-white transition duration-300 relative group"
             onClick={handleNotificationClick}
           >
@@ -115,12 +126,12 @@ const Navbar = ({ menuOpen, setMenuOpen }) => {
                 {unviewedCount}
               </span>
             )}
-          </div>
+          </div>}
 
-          <NotificationPopup
+          {can('audit_log', 'view') && <NotificationPopup
             setOpenNotifications={setOpenNotifications}
             visible={openNotifications}
-          />
+          />}
 
           {/* 👤 Profile */}
           <div

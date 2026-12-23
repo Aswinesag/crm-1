@@ -41,28 +41,28 @@ const getERPSummary = async (_req, res) => {
     const months = new Map(); recentTransactions.forEach((transaction) => { const month = new Date(transaction.createdAt).toLocaleString('en-IN', { month: 'short', year: 'numeric' }); const sign = ['StockOut', 'TransferOut', 'AdjustmentDecrease'].includes(transaction.movementType) ? -1 : 1; months.set(month, (months.get(month) || 0) + sign * Number(transaction.quantity || 0)); });
     const recentActivities = recentTransactions.map((transaction) => ({ type: transaction.movementType, description: `${itemLabel(transaction.item || {})}: ${transaction.quantity} (${transaction.referenceType || 'Manual'})`, createdAt: transaction.createdAt }));
     res.json({ success: true, data: { totalMaterials: snapshot.all.length, totalVendors, totalWarehouses, totalPOs, lowStockMaterials: snapshot.lowStockItems.length, outOfStockMaterials: snapshot.outOfStockItems.length, inventoryTrend: [...months].map(([month, stock]) => ({ month, stock })), categoryDistribution: snapshot.categoryDistribution, recentActivities, lowStockItems: snapshot.lowStockItems.slice(0, 8) } });
-  } catch (error) { res.status(500).json({ success: false, message: error.message || 'Unable to load ERP summary' }); }
+  } catch (_) { res.status(500).json({ success: false, message: 'Unable to load ERP summary' }); }
 };
 
 const getPurchaseSummary = async (_req, res) => {
   try {
     const [requisitions, orders] = await Promise.all([PurchaseRequisition.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]), PurchaseOrder.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }])]);
     res.json({ success: true, data: { requisitions: requisitions.map((row) => ({ status: row._id, count: row.count })), purchaseOrders: orders.map((row) => ({ status: row._id, count: row.count })) } });
-  } catch (error) { res.status(500).json({ success: false, message: error.message || 'Unable to load purchase summary' }); }
+  } catch (_) { res.status(500).json({ success: false, message: 'Unable to load purchase summary' }); }
 };
 
 const getWarehouseSummary = async (_req, res) => {
   try {
     const data = await InventoryBalance.aggregate([{ $group: { _id: '$warehouse', distinctItems: { $addToSet: { itemType: '$itemType', item: '$item' } }, totalQuantity: { $sum: '$quantity' } } }, { $lookup: { from: 'warehouses', localField: '_id', foreignField: '_id', as: 'warehouse' } }, { $unwind: { path: '$warehouse', preserveNullAndEmptyArrays: true } }, { $project: { _id: 0, warehouseId: '$_id', warehouseName: '$warehouse.warehouseName', warehouseCode: '$warehouse.warehouseCode', itemCount: { $size: '$distinctItems' }, totalQuantity: 1 } }]);
     res.json({ success: true, data });
-  } catch (error) { res.status(500).json({ success: false, message: error.message || 'Unable to load warehouse summary' }); }
+  } catch (_) { res.status(500).json({ success: false, message: 'Unable to load warehouse summary' }); }
 };
 
 const getTopVendors = async (_req, res) => {
   try {
     const data = await PurchaseOrder.aggregate([{ $group: { _id: '$vendorId', purchaseOrderCount: { $sum: 1 }, lastOrderAt: { $max: '$createdAt' } } }, { $sort: { purchaseOrderCount: -1, lastOrderAt: -1 } }, { $limit: 10 }, { $lookup: { from: 'vendors', localField: '_id', foreignField: '_id', as: 'vendor' } }, { $unwind: { path: '$vendor', preserveNullAndEmptyArrays: true } }, { $project: { _id: 0, vendorId: '$_id', vendorCode: '$vendor.vendorCode', vendorName: '$vendor.vendorName', purchaseOrderCount: 1, lastOrderAt: 1 } }]);
     res.json({ success: true, data });
-  } catch (error) { res.status(500).json({ success: false, message: error.message || 'Unable to load top vendors' }); }
+  } catch (_) { res.status(500).json({ success: false, message: 'Unable to load top vendors' }); }
 };
 
 module.exports = { getERPSummary, getPurchaseSummary, getWarehouseSummary, getTopVendors };

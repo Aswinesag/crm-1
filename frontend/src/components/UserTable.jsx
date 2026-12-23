@@ -5,7 +5,9 @@ import { RxCross1 } from "react-icons/rx";
 import { FiUserPlus } from "react-icons/fi";
 import { FaRegUser } from "react-icons/fa";
 import { useDispatch, useSelector } from "react-redux";
-import { deleteUser, putUser } from "../redux/userSlice.jsx";
+import { deleteUser, putUser, setUsers } from "../redux/userSlice.jsx";
+import { usePermissions } from "../permissions/usePermissions.js";
+import { roleIdentity, roleLabel } from "../permissions/supportedRoles.js";
 import axiosInstance from "../api/axiosInstance.jsx";
 import toast from "react-hot-toast";
 import { Link } from "react-router-dom";
@@ -15,6 +17,8 @@ import { useEffect } from "react";
 
 const UserTable = ({ users }) => {
   const dispatch = useDispatch();
+  const { can, snapshot } = usePermissions();
+  const assignableRoles = snapshot?.assignableRoles || [];
 
   const [editOpen, setEditOpen] = useState(false);
 
@@ -72,8 +76,10 @@ const UserTable = ({ users }) => {
       _id: u._id,
       name: u.name,
       email: u.email,
-      role: u.role,
+      role: roleIdentity(u.role),
+      originalRole: roleIdentity(u.role),
       isWork: u.isWork,
+      originalIsWork: u.isWork,
     });
   };
 
@@ -89,7 +95,14 @@ const UserTable = ({ users }) => {
     }
     setLoading(true);
     try {
-      const { data } = await axiosInstance.put(`/users/${uid}`, editUser);
+      const payload = { name: editUser.name, email: editUser.email };
+      if (editUser.isWork !== editUser.originalIsWork) payload.isWork = editUser.isWork;
+      if (editUser.role !== editUser.originalRole && can('role_permission_settings', 'assign') && uid !== me?._id) {
+        if (!assignableRoles.includes(editUser.role)) { toast.error('Select an available role'); return; }
+        if (!window.confirm(`Change ${editUser.name}'s role from ${roleLabel(editUser.originalRole, snapshot?.roles)} to ${roleLabel(editUser.role, snapshot?.roles)}? The user's existing sessions will be invalidated.`)) return;
+        payload.role = editUser.role;
+      }
+      const { data } = await axiosInstance.put(`/users/${uid}`, payload);
       dispatch(putUser(data));
       toast.success(data.message);
       setEditOpen(!editOpen);
@@ -105,11 +118,13 @@ const UserTable = ({ users }) => {
   };
 
   const handleDeleteUser = async (uid) => {
+    setDeleting(true);
     try {
       const { data } = await axiosInstance.delete(`/users/${uid}`);
-      dispatch(deleteUser(data));
-      const engineersWithTaskCount = await fetchEngineersWithTaskCount();
-      dispatch(setEngineerTaskCounts(engineersWithTaskCount));
+      dispatch(deleteUser({ data: { _id: uid } }));
+      if (can('leads', 'view')) {
+        try { const counts = await fetchEngineersWithTaskCount(); dispatch(setEngineerTaskCounts(counts)); } catch { /* User deletion already succeeded. */ }
+      }
       toast.success(data.message);
       setDeleteOpen(false);
       setUserToDelete(null);
@@ -119,6 +134,8 @@ const UserTable = ({ users }) => {
       } else {
         toast.error("Somthing went wrong");
       }
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -178,7 +195,6 @@ const UserTable = ({ users }) => {
                 <tr key={u._id} className="hover:bg-gray-50">
                   <td
                     className="border-b border-gray-300 text-gray-400 rounded-full cursor-pointer"
-                    onClick={() => setSelectedUser(u)}
                   >
                     <Link to="/usersView" state={{ userObj: u }}>
                       <div className="relative inline-block">
@@ -222,24 +238,7 @@ const UserTable = ({ users }) => {
                     </a>
                   </td>
                   <td className="p-4 border-b border-gray-300">
-                    {u?.role &&
-                      (u?.role === "Super Admin" ? (
-                        <p className="bg-fuchsia-100 rounded-3xl text-fuchsia-700 w-23 text-center">
-                          Super Admin
-                        </p>
-                      ) : u?.role === "Coordinator" ? (
-                        <p className="bg-blue-100 rounded-3xl text-blue-700 w-23 text-center">
-                          Coordinator
-                        </p>
-                      ) : u?.role === "Engineer" ? (
-                        <p className="bg-green-100 rounded-3xl text-green-700 w-20 text-center">
-                          Engineer
-                        </p>
-                      ) : u?.role === "Admin" ? (
-                        <p className="rounded-3xl text-orange-600 bg-amber-100 w-15 text-center">
-                          Admin
-                        </p>
-                      ) : null)}
+                    {u?.role && <p className="rounded-3xl bg-amber-100 px-2 text-orange-700 text-center">{roleLabel(u.role, snapshot?.roles)}</p>}
                   </td>
                   <td className="p-4 border-b border-gray-300">
                     {u?.isWork ? (
@@ -257,13 +256,13 @@ const UserTable = ({ users }) => {
                   </td>
                   <td className="p-4 border-b border-gray-300">
                     <div className="flex flex-row gap-4">
-                      <div onClick={() => handleEditOpen(u)}>
+                      {snapshot?.accessProfile === 'established' && can('user_management', 'edit') && <div onClick={() => handleEditOpen(u)}>
                         <FiEdit
                           size={15}
                           style={{ color: "orange", cursor: "pointer" }}
                         />
-                      </div>
-                      {me?.role === "Super Admin" && (
+                      </div>}
+                      {snapshot?.accessProfile === 'established' && can('user_management', 'delete') && (
                         <div 
                           onClick={() => { setUserToDelete(u); setDeleteOpen(true); }}
                         >
@@ -353,16 +352,15 @@ const UserTable = ({ users }) => {
                 <select
                   id="ur"
                   value={editUser?.role}
+                  disabled={!can('role_permission_settings', 'assign') || editUser._id === me?._id}
                   onChange={(e) =>
                     setEditUser({ ...editUser, role: e.target.value })
                   }
                   className="border border-gray-300 rounded-md cursor-pointer px-2 py-3 focus:border-[#FB6514] outline-none"
                 >
                   <option value="">select user role</option>
-                  {/* <option value="Super Admin">Super Admin</option> */}
-                  <option value="Coordinator">Coordinator</option>
-                  <option value="Engineer">Engineer</option>
-                  <option value="Admin">Admin</option>
+                  {!assignableRoles.includes(editUser?.role) && editUser?.role && <option value={editUser.role} disabled>{roleLabel(editUser.role, snapshot?.roles)} (unavailable)</option>}
+                  {assignableRoles.map((role) => <option key={role} value={role}>{roleLabel(role, snapshot?.roles)}</option>)}
                 </select>
               </div>
 

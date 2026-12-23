@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -6,6 +7,7 @@ import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
 
 const WorkOrders = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [workCenterFilter, setWorkCenterFilter] = useState("");
@@ -213,13 +215,13 @@ const WorkOrders = () => {
             ))}
           </select>
 
-          <div
+          {can('work_orders', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Work Order</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -276,6 +278,7 @@ const WorkOrders = () => {
                     <select
                       value={order.status}
                       onChange={(e) => handleStatusChange(order.id, e.target.value)}
+                      disabled={!can('work_orders', 'edit')}
                       className={`px-2 py-1 rounded-full text-xs font-medium border-0 cursor-pointer focus:outline-none ${
                         order.status === "Completed"
                           ? "bg-green-100 text-green-700"
@@ -295,18 +298,18 @@ const WorkOrders = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewOrder(order)}
                       />
-                      <FiEdit
+                      {can('work_orders', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('work_orders', 'export') && <FiPrinter
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('work_orders', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteOrder(order.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -539,12 +542,12 @@ const WorkOrders = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('work_orders', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print Order
-                </button>
+                </button>}
               </div>
             </div>
           </div>

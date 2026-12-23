@@ -135,6 +135,8 @@ const updateInvoice = async (req, res) => {
     if (current.paymentStatus === "Paid" || current.amountPaid > 0) {
       return res.status(409).json({ success: false, message: "Paid invoices cannot be edited" });
     }
+    if (current.paymentReservation) return res.status(409).json({ success: false, message: "Invoice has a payment reservation and cannot be edited" });
+    if (await Payment.exists({ $or: [{ invoice: current._id }, { invoiceNumber: current.invoiceNumber }] })) return res.status(409).json({ success: false, message: "Invoice has a payment attempt and cannot be edited" });
     const input = invoiceInput(req.body);
     Object.assign(current, input, {
       amountPaid: 0,
@@ -145,6 +147,7 @@ const updateInvoice = async (req, res) => {
     await current.save();
     return res.json({ success: true, data: publicInvoice(current) });
   } catch (error) {
+    if (error.name === "VersionError") return res.status(409).json({ success: false, message: "Invoice changed during update" });
     if (error.code === 11000) return res.status(409).json({ success: false, message: "Invoice number already exists" });
     if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
     console.error("Invoice update failed", { invoiceId: req.params.id, message: error.message });
@@ -160,10 +163,12 @@ const deleteInvoice = async (req, res) => {
     if (invoice.paymentStatus === "Paid" || invoice.amountPaid > 0) {
       return res.status(409).json({ success: false, message: "Paid invoices cannot be deleted" });
     }
-    if (await Payment.exists({ invoice: invoice._id })) {
+    if (invoice.paymentReservation) return res.status(409).json({ success: false, message: "Invoice has a payment reservation and cannot be deleted" });
+    if (await Payment.exists({ $or: [{ invoice: invoice._id }, { invoiceNumber: invoice.invoiceNumber }] })) {
       return res.status(409).json({ success: false, message: "Invoice has a payment attempt and cannot be deleted" });
     }
-    await Invoice.deleteOne({ _id: invoice._id, paymentStatus: "Unpaid", amountPaid: 0 });
+    const deleted = await Invoice.deleteOne({ _id: invoice._id, __v: invoice.__v, paymentReservation: null, paymentStatus: "Unpaid", amountPaid: 0 });
+    if (deleted.deletedCount !== 1) return res.status(409).json({ success: false, message: "Invoice changed during deletion" });
     return res.json({ success: true, message: "Invoice deleted" });
   } catch (error) {
     console.error("Invoice deletion failed", { invoiceId: req.params.id, message: error.message });

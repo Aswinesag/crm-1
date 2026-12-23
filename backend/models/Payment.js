@@ -6,6 +6,7 @@ const paymentSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Invoice",
     },
+    reservationId: { type: mongoose.Schema.Types.ObjectId, default: null, immutable: true },
     invoiceNumber: { type: String, required: true, trim: true, index: true },
     customerName: { type: String, required: true, trim: true },
     customerEmail: { type: String, trim: true, lowercase: true, default: "" },

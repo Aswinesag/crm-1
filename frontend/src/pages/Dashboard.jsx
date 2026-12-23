@@ -30,6 +30,8 @@ import { HiTrendingUp } from "react-icons/hi";
 import { BiSolidPieChartAlt } from "react-icons/bi";
 import { useSelector } from "react-redux";
 import TicketCount from "../components/TicketCount";
+import { usePermissions } from "../permissions/usePermissions.js";
+import { roleIdentity } from "../permissions/supportedRoles.js";
 
 // Register ChartJS components
 ChartJS.register(
@@ -51,8 +53,8 @@ const Dashboard = () => {
   const leads = useSelector((state) => state.leads.leads);
   const reminders = useSelector((state) => state.remainders.remainders);
   const logs = useSelector((state) => state.logs.logs);
-  const currentUser = useSelector((state) => state.users.currentUser);
-  const isAdmin = currentUser?.role === "Admin" || currentUser?.role === "Super Admin";
+  const { can } = usePermissions();
+  const canViewDistribution = can('user_management', 'view') && can('leads', 'view');
 
   const [timeFilter, setTimeFilter] = useState("month"); // week, month, year
   const [windowSize, setWindowSize] = useState({
@@ -145,8 +147,8 @@ const Dashboard = () => {
     const userStats = {
       total: users.length,
       online: users.filter((u) => u.isOnline).length,
-      engineers: users.filter((u) => u.role === "Engineer").length,
-      admins: users.filter((u) => ["Admin", "Super Admin"].includes(u.role))
+      engineers: users.filter((u) => roleIdentity(u.role) === "engineer").length,
+      admins: users.filter((u) => ["admin", "super_admin"].includes(roleIdentity(u.role)))
         .length,
     };
 
@@ -565,7 +567,7 @@ const Dashboard = () => {
       </div>
 
       {/* Team Performance Summary */}
-      {isAdmin && (
+      {canViewDistribution && (
         <div className="mt-6 bg-white rounded-xl shadow-sm p-6">
           <div className="flex items-center gap-3 mb-6">
             <div className="bg-orange-100 p-2 rounded-lg">
@@ -580,7 +582,7 @@ const Dashboard = () => {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {usersWithStatus
-              .filter((user) => user.role === "Engineer")
+              .filter((user) => roleIdentity(user.role) === "engineer")
               .slice(0, 8)
               .map((engineer, index) => {
                 const assignedLeads = leads.filter(

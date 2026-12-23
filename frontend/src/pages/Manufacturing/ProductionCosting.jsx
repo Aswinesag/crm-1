@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -6,6 +7,7 @@ import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
 
 const ProductionCosting = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showViewModal, setShowViewModal] = useState(false);
@@ -210,13 +212,13 @@ const ProductionCosting = () => {
           />
         </div>
 
-        <div
+        {can('production', 'create') && <div
           className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
           onClick={() => setShowCreateModal(true)}
         >
           <FiPlus />
           <button className="cursor-pointer">Create Costing</button>
-        </div>
+        </div>}
       </div>
 
       {/* Production Costings Table */}
@@ -296,18 +298,18 @@ const ProductionCosting = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewCosting(costing)}
                       />
-                      <FiEdit
+                      {can('production', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('production', 'export') && <FiPrinter
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('production', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteCosting(costing.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -595,12 +597,12 @@ const ProductionCosting = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('production', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print Costing
-                </button>
+                </button>}
               </div>
             </div>
           </div>

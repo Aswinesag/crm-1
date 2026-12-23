@@ -38,12 +38,15 @@ import AccountView from "./pages/AccountView.jsx";
 import NotFound from "./pages/NotFound.jsx";
 import Delivery from "./pages/Delivery.jsx"; // ✅ ADDED
 
-import { postLogin } from "./redux/userSlice.jsx";
+import { getLogout, postLogin } from "./redux/userSlice.jsx";
 import axiosInstance from "./api/axiosInstance.jsx";
-import { initSocket } from "./api/socketIO.jsx";
+import { recoveryOutcome } from "./api/sessionRecovery.js";
+import { usePermissions } from "./permissions/usePermissions.js";
+import { initSocket, disconnectSocket } from "./api/socketIO.jsx";
 import { registerSocketListeners } from "./api/socketListeners.jsx";
 
 import ProtectedRoute from "./components/ProtectedRoute.jsx";
+import PermissionManagement from "./pages/PermissionManagement.jsx";
 import EditEmployee from "./pages/EditEmployee.jsx";
 import DetailsExample from "./pages/DetailsExample.jsx";
 import DeliveryView from "./pages/DeliveryView";
@@ -111,31 +114,44 @@ import InventoryWorkspace from "./pages/inventory/InventoryWorkspace";
 
 const App = () => {
   const dispatch = useDispatch();
+  const { signOut } = usePermissions();
   const [loading, setLoading] = useState(true);
+  const [restoreError, setRestoreError] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const currentUser = useSelector((state) => state.users.currentUser);
 
   useEffect(() => {
+    let active = true;
     const fetchInitialData = async () => {
       const token = localStorage.getItem("token");
       if (!token) {
-        setLoading(false);
+        if (active) { setRestoreError(false); setLoading(false); }
         return;
       }
       try {
-        const { data } = await axiosInstance.get("/auth/me");
+        const { data } = await axiosInstance.get("/auth/me", { timeout: 10000 });
+        if (!active || localStorage.getItem('token') !== token) return;
         dispatch(postLogin(data));
-        const socket = initSocket(data?.data?._id, data?.data?.role);
-        registerSocketListeners(socket, dispatch);
+        setRestoreError(false);
       } catch (error) {
-        console.error("Error fetching initial data:", error);
-        localStorage.removeItem("token");
+        if (!active) return;
+        const outcome = recoveryOutcome(error, token, localStorage.getItem('token'));
+        if (outcome === 'expired') { localStorage.removeItem('token'); dispatch(getLogout()); }
+        else if (outcome === 'retry') setRestoreError(true);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchInitialData();
-  }, [dispatch]);
+    return () => { active = false; };
+  }, [dispatch, restoreAttempt]);
 
-  const currentUser = useSelector((state) => state.users.currentUser);
+  useEffect(() => {
+    if (!currentUser?._id || !localStorage.getItem('token')) return undefined;
+    const socket = initSocket();
+    registerSocketListeners(socket, dispatch);
+    return () => disconnectSocket();
+  }, [dispatch, currentUser]);
 
   if (loading) {
     return (
@@ -143,6 +159,16 @@ const App = () => {
         Loading...
       </div>
     );
+  }
+
+  if (restoreError && !currentUser) {
+    return <div role="alert" className="min-h-screen flex flex-col items-center justify-center gap-4 p-6">
+      <p>We couldn’t restore your session. Your session is kept while the service is unavailable.</p>
+      <div className="flex gap-4">
+        <button type="button" className="underline" onClick={() => { setRestoreError(false); setLoading(true); setRestoreAttempt((value) => value + 1); }}>Retry</button>
+        <button type="button" className="underline" onClick={() => { void signOut().then(() => setRestoreError(false)); }}>Sign out</button>
+      </div>
+    </div>;
   }
 
   return (
@@ -160,7 +186,7 @@ const App = () => {
           <Route
             path="leads"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin", "Coordinator"]}>
+              <ProtectedRoute>
                 <Leads />
               </ProtectedRoute>
             }
@@ -190,7 +216,7 @@ const App = () => {
           <Route
             path="invoice-management"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <InvoiceManagement />
               </ProtectedRoute>
             }
@@ -198,7 +224,7 @@ const App = () => {
           <Route
             path="credit-notes"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <CreditNotes />
               </ProtectedRoute>
             }
@@ -206,7 +232,7 @@ const App = () => {
           <Route
             path="debit-notes"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <DebitNotes />
               </ProtectedRoute>
             }
@@ -214,27 +240,27 @@ const App = () => {
           <Route
             path="customer-payments"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <CustomerPayments />
               </ProtectedRoute>
             }
           />
-          <Route path="subscriptions" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Subscriptions /></ProtectedRoute>} />
+          <Route path="subscriptions" element={<ProtectedRoute><Subscriptions /></ProtectedRoute>} />
           <Route
             path="supplier-payments"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <SupplierPayments />
               </ProtectedRoute>
             }
           />
-          <Route path="supplier-payments/:id" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><SupplierPaymentDetails /></ProtectedRoute>} />
-          <Route path="accounts-payable" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><AccountsPayable /></ProtectedRoute>} />
-          <Route path="accounts-payable/:id" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><AccountsPayableDetails /></ProtectedRoute>} />
+          <Route path="supplier-payments/:id" element={<ProtectedRoute><SupplierPaymentDetails /></ProtectedRoute>} />
+          <Route path="accounts-payable" element={<ProtectedRoute><AccountsPayable /></ProtectedRoute>} />
+          <Route path="accounts-payable/:id" element={<ProtectedRoute><AccountsPayableDetails /></ProtectedRoute>} />
           <Route
             path="expenses"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Expenses />
               </ProtectedRoute>
             }
@@ -242,7 +268,7 @@ const App = () => {
           <Route
             path="customer-ledger"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <CustomerLedger />
               </ProtectedRoute>
             }
@@ -250,7 +276,7 @@ const App = () => {
           <Route
             path="supplier-ledger"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <SupplierLedger />
               </ProtectedRoute>
             }
@@ -258,7 +284,7 @@ const App = () => {
           <Route
             path="cash-bank-management"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <CashBankManagement />
               </ProtectedRoute>
             }
@@ -266,7 +292,7 @@ const App = () => {
           <Route
             path="gst-management"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <GSTManagement />
               </ProtectedRoute>
             }
@@ -276,7 +302,7 @@ const App = () => {
           <Route
             path="dispatch-orders"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <DispatchOrders />
               </ProtectedRoute>
             }
@@ -284,7 +310,7 @@ const App = () => {
           <Route
             path="packing-list"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <PackingList />
               </ProtectedRoute>
             }
@@ -292,7 +318,7 @@ const App = () => {
           <Route
             path="vehicle-allocation"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <VehicleAllocation />
               </ProtectedRoute>
             }
@@ -300,7 +326,7 @@ const App = () => {
           <Route
             path="shipment-tracking"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <ShipmentTracking />
               </ProtectedRoute>
             }
@@ -308,7 +334,7 @@ const App = () => {
           <Route
             path="delivery-challan"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <DeliveryChallan />
               </ProtectedRoute>
             }
@@ -316,7 +342,7 @@ const App = () => {
           <Route
             path="delivery-confirmation"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <DeliveryConfirmation />
               </ProtectedRoute>
             }
@@ -324,7 +350,7 @@ const App = () => {
           <Route
             path="transporters-master"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <TransportersMaster />
               </ProtectedRoute>
             }
@@ -334,36 +360,36 @@ const App = () => {
           <Route
             path="returns"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Returns />
               </ProtectedRoute>
             }
           />
 
           {/* Product Settings */}
-          <Route path="product-master/products" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Products /></ProtectedRoute>} />
-          <Route path="product-master/raw-materials" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><RawMaterials /></ProtectedRoute>} />
-          <Route path="product-master/components" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Components /></ProtectedRoute>} />
-          <Route path="inventory/overview" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="overview" /></ProtectedRoute>} />
-          <Route path="inventory/stock-in" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="in" /></ProtectedRoute>} />
-          <Route path="inventory/stock-out" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="out" /></ProtectedRoute>} />
-          <Route path="inventory/transfer" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="transfer" /></ProtectedRoute>} />
-          <Route path="inventory/audit" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="audit" /></ProtectedRoute>} />
-          <Route path="inventory/transactions" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="transactions" /></ProtectedRoute>} />
-          <Route path="inventory/reorder-alerts" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><InventoryWorkspace mode="reorder" /></ProtectedRoute>} />
+          <Route path="product-master/products" element={<ProtectedRoute><Products /></ProtectedRoute>} />
+          <Route path="product-master/raw-materials" element={<ProtectedRoute><RawMaterials /></ProtectedRoute>} />
+          <Route path="product-master/components" element={<ProtectedRoute><Components /></ProtectedRoute>} />
+          <Route path="inventory/overview" element={<ProtectedRoute><InventoryWorkspace mode="overview" /></ProtectedRoute>} />
+          <Route path="inventory/stock-in" element={<ProtectedRoute><InventoryWorkspace mode="in" /></ProtectedRoute>} />
+          <Route path="inventory/stock-out" element={<ProtectedRoute><InventoryWorkspace mode="out" /></ProtectedRoute>} />
+          <Route path="inventory/transfer" element={<ProtectedRoute><InventoryWorkspace mode="transfer" /></ProtectedRoute>} />
+          <Route path="inventory/audit" element={<ProtectedRoute><InventoryWorkspace mode="audit" /></ProtectedRoute>} />
+          <Route path="inventory/transactions" element={<ProtectedRoute><InventoryWorkspace mode="transactions" /></ProtectedRoute>} />
+          <Route path="inventory/reorder-alerts" element={<ProtectedRoute><InventoryWorkspace mode="reorder" /></ProtectedRoute>} />
 
-          <Route path="product-settings/categories" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Categories /></ProtectedRoute>} />
-          <Route path="product-settings/subcategories" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><SubCategories /></ProtectedRoute>} />
-          <Route path="product-settings/brands" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Brands /></ProtectedRoute>} />
-          <Route path="product-settings/units" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Units /></ProtectedRoute>} />
-          <Route path="product-settings/hsn-codes" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><HsnCodes /></ProtectedRoute>} />
-          <Route path="product-settings/warehouses" element={<ProtectedRoute allowedRoles={["Super Admin", "Admin"]}><Warehouses /></ProtectedRoute>} />
+          <Route path="product-settings/categories" element={<ProtectedRoute><Categories /></ProtectedRoute>} />
+          <Route path="product-settings/subcategories" element={<ProtectedRoute><SubCategories /></ProtectedRoute>} />
+          <Route path="product-settings/brands" element={<ProtectedRoute><Brands /></ProtectedRoute>} />
+          <Route path="product-settings/units" element={<ProtectedRoute><Units /></ProtectedRoute>} />
+          <Route path="product-settings/hsn-codes" element={<ProtectedRoute><HsnCodes /></ProtectedRoute>} />
+          <Route path="product-settings/warehouses" element={<ProtectedRoute><Warehouses /></ProtectedRoute>} />
 
           {/* Manufacturing */}
           <Route
             path="bom"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <BOM />
               </ProtectedRoute>
             }
@@ -371,7 +397,7 @@ const App = () => {
           <Route
             path="production-planning"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <ProductionPlanning />
               </ProtectedRoute>
             }
@@ -379,7 +405,7 @@ const App = () => {
           <Route
             path="production-orders"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <ProductionOrders />
               </ProtectedRoute>
             }
@@ -387,7 +413,7 @@ const App = () => {
           <Route
             path="material-issue"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <MaterialIssue />
               </ProtectedRoute>
             }
@@ -395,7 +421,7 @@ const App = () => {
           <Route
             path="work-orders"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <WorkOrders />
               </ProtectedRoute>
             }
@@ -403,7 +429,7 @@ const App = () => {
           <Route
             path="assembly-process"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <AssemblyProcess />
               </ProtectedRoute>
             }
@@ -411,7 +437,7 @@ const App = () => {
           <Route
             path="quality-control"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <QualityControl />
               </ProtectedRoute>
             }
@@ -419,7 +445,7 @@ const App = () => {
           <Route
             path="finished-goods-entry"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <FinishedGoodsEntry />
               </ProtectedRoute>
             }
@@ -427,7 +453,7 @@ const App = () => {
           <Route
             path="production-costing"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <ProductionCosting />
               </ProtectedRoute>
             }
@@ -437,7 +463,7 @@ const App = () => {
           <Route
             path="ticket"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin", "Engineer", "Coordinator"]}>
+              <ProtectedRoute>
                 <Ticket />
               </ProtectedRoute>
             }
@@ -447,7 +473,7 @@ const App = () => {
           <Route
             path="opportunities"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin", "Engineer"]}>
+              <ProtectedRoute>
                 <Opportunies />
               </ProtectedRoute>
             }
@@ -457,7 +483,7 @@ const App = () => {
           <Route
             path="enquiry"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin", "Engineer"]}>
+              <ProtectedRoute>
                 <Enquiry />
               </ProtectedRoute>
             }
@@ -471,7 +497,7 @@ const App = () => {
           <Route
             path="quotation"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin", "Engineer"]}>
+              <ProtectedRoute>
                 <Quotation />
               </ProtectedRoute>
             }
@@ -483,7 +509,7 @@ const App = () => {
           <Route
             path="converted"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin", "Engineer"]}>
+              <ProtectedRoute>
                 <Converted />
               </ProtectedRoute>
             }
@@ -494,7 +520,7 @@ const App = () => {
           <Route
             path="delivery"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Delivery />
               </ProtectedRoute>
             }
@@ -507,7 +533,7 @@ const App = () => {
           <Route
             path="account"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Account />
               </ProtectedRoute>
             }
@@ -518,7 +544,7 @@ const App = () => {
           <Route
             path="report"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Report />
               </ProtectedRoute>
             }
@@ -528,7 +554,7 @@ const App = () => {
           <Route
             path="leadsHistory"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <LeadsHistory />
               </ProtectedRoute>
             }
@@ -541,7 +567,7 @@ const App = () => {
           <Route
             path="activityLogs"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <ActivityLogs />
               </ProtectedRoute>
             }
@@ -550,7 +576,7 @@ const App = () => {
           <Route
             path="createUser"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <CreateUser />
               </ProtectedRoute>
             }
@@ -559,17 +585,18 @@ const App = () => {
           <Route
             path="users"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Users />
               </ProtectedRoute>
             }
           />
           <Route path="usersView" element={<UserDetails />} />
+          <Route path="permission-management" element={<PermissionManagement />} />
 
           <Route
             path="trash"
             element={
-              <ProtectedRoute allowedRoles={["Super Admin", "Admin"]}>
+              <ProtectedRoute>
                 <Trash />
               </ProtectedRoute>
             }

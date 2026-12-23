@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -6,6 +7,7 @@ import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
 
 const MaterialIssue = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -283,13 +285,13 @@ const MaterialIssue = () => {
             <option value="Completed">Completed</option>
           </select>
 
-          <div
+          {can('production', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Issue</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -344,6 +346,7 @@ const MaterialIssue = () => {
                     <select
                       value={issue.status}
                       onChange={(e) => handleStatusChange(issue.id, e.target.value)}
+                      disabled={!can('production', 'edit')}
                       className={`px-2 py-1 rounded-full text-xs font-medium border-0 cursor-pointer focus:outline-none ${
                         issue.status === "Completed"
                           ? "bg-green-100 text-green-700"
@@ -363,18 +366,18 @@ const MaterialIssue = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewIssue(issue)}
                       />
-                      <FiEdit
+                      {can('production', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('production', 'export') && <FiPrinter
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('production', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteIssue(issue.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -700,12 +703,12 @@ const MaterialIssue = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('production', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print Issue
-                </button>
+                </button>}
               </div>
             </div>
           </div>

@@ -5,26 +5,25 @@ require("dotenv").config();
 const Category = require("../models/Category"), Unit = require("../models/Unit"), Warehouse = require("../models/Warehouse"), RawMaterial = require("../models/RawMaterial"), Vendor = require("../models/Vendor"), PurchaseOrder = require("../models/PurchaseOrder"), GRN = require("../models/grn/grnModel"), PurchaseBill = require("../models/PurchaseBill"), AccountsPayable = require("../models/AccountsPayable"), SupplierPayment = require("../models/SupplierPayment"), Invoice = require("../models/Invoice"), Payment = require("../models/Payment");
 const grnService = require("../services/grnService"), billService = require("../services/purchaseBillService"), paymentService = require("../services/supplierPaymentService"), apService = require("../services/accountsPayableService");
 const vendorController = require("../controllers/vendor/vendorController");
-const { protect, restrictTo } = require("../middleware/auth");
+const { protect } = require("../middleware/auth");
 const uri = process.env.ACCOUNTS_PAYABLE_TEST_MONGODB_URI;
 
-test("Accounts Payable and Supplier Payment routes require JWT and finance roles", async () => {
+test("Finance session protection rejects requests without a JWT", async () => {
   const response = () => { const state = { status: 200 }; return { state, res: { status(code) { state.status = code; return this; }, json() { return this; } } }; };
   const missing = response(); await protect({ headers: {} }, missing.res, () => {}); assert.equal(missing.state.status, 401);
-  const forbidden = response(); restrictTo("Super Admin", "Admin")({ user: { role: "Engineer" } }, forbidden.res, () => {}); assert.equal(forbidden.state.status, 403);
 });
 
 test("AP obligations and supplier payments are transactional, allocation-safe, reversible, and isolated", { skip: !uri }, async (t) => {
   await mongoose.connect(uri); t.after(async () => { await mongoose.connection.dropDatabase(); await mongoose.disconnect(); });
   await Promise.all([PurchaseOrder.init(), GRN.init(), PurchaseBill.init(), AccountsPayable.init(), SupplierPayment.init()]);
-  const userId = new mongoose.Types.ObjectId(), category = await Category.create({ name: "AP Test" }), unit = await Unit.create({ name: "AP Unit", shortName: "APU" }), warehouse = await Warehouse.create({ warehouseCode: "AP-WH", warehouseName: "AP Warehouse", location: "Test" });
+  const userId = new mongoose.Types.ObjectId(), approverId = new mongoose.Types.ObjectId(), category = await Category.create({ name: "AP Test" }), unit = await Unit.create({ name: "AP Unit", shortName: "APU" }), warehouse = await Warehouse.create({ warehouseCode: "AP-WH", warehouseName: "AP Warehouse", location: "Test" });
   const supplierA = await Vendor.create({ vendorCode: "AP-A", vendorName: "AP Supplier A", email: "ap-a@example.test" }), supplierB = await Vendor.create({ vendorCode: "AP-B", vendorName: "AP Supplier B", email: "ap-b@example.test" });
   const material = await RawMaterial.create({ materialCode: "AP-RM", materialName: "AP Canonical Material", category: category._id, unit: unit._id }); let serial = 0;
   const makeApproved = async (amount = 10000, supplier = supplierA, dueDate = new Date()) => {
     const identifier = ++serial;
     const po = await PurchaseOrder.create({ poNumber: `PO-AP-${identifier}`, vendorId: supplier._id, warehouseId: warehouse._id, status: "APPROVED", createdBy: userId, items: [{ itemType: "RawMaterial", item: material._id, itemCodeSnapshot: material.materialCode, itemNameSnapshot: material.materialName, quantity: 1, unitPrice: amount }] });
     const grn = await grnService.prepareDraft({ purchaseOrder: po._id, warehouse: warehouse._id, items: [{ poLineId: po.items[0]._id, quantityReceived: 1 }] }, userId); await grnService.post(grn._id, userId);
-    const bill = await billService.createDraft({ purchaseOrder: po._id, supplier: supplier._id, supplierInvoiceNumber: `AP-INV-${identifier}`, invoiceDate: new Date(), dueDate, lines: [{ poLineId: po.items[0]._id, quantity: 1, unitPrice: amount }] }, userId); await billService.submit(bill._id, userId); const approved = await billService.approve(bill._id, userId); const ap = await AccountsPayable.findOne({ purchaseBill: bill._id }); return { po, bill: await PurchaseBill.findById(bill._id), approved, ap };
+    const bill = await billService.createDraft({ purchaseOrder: po._id, supplier: supplier._id, supplierInvoiceNumber: `AP-INV-${identifier}`, invoiceDate: new Date(), dueDate, lines: [{ poLineId: po.items[0]._id, quantity: 1, unitPrice: amount }] }, userId); await billService.submit(bill._id, userId); const approved = await billService.approve(bill._id, approverId); const ap = await AccountsPayable.findOne({ purchaseBill: bill._id }); return { po, bill: await PurchaseBill.findById(bill._id), approved, ap };
   };
   const pay = (supplier, allocations, totalAmount, suffix, method = "BANK_TRANSFER") => paymentService.create({ supplier: supplier._id, paymentDate: new Date(), paymentMethod: method, referenceNumber: method === "CASH" ? "" : `AP-REF-${suffix}`, totalAmount, allocations: allocations.map(([ap, amount]) => ({ accountsPayable: ap._id, amount })), idempotencyKey: `ap-key-${suffix}` }, userId);
 

@@ -1,16 +1,18 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import Sidebar from "./Sidebar.jsx";
 import { Outlet } from "react-router-dom";
 import Navbar from "./Navbar.jsx";
 import axiosInstance from "../api/axiosInstance.jsx";
-import { postLogin } from "../redux/userSlice.jsx";
 import { useDispatch } from "react-redux";
 import { setLogs } from "../redux/logSclice.jsx";
 import { fetchEngineersWithTaskCount, fetchLeads } from "../api/fetchdata.jsx";
-import { setEngineerTaskCounts, setLeads } from "../redux/leadSlice.jsx";
+import { clearCompanyDetail, getAllDeletedLeads, setEngineerTaskCounts, setLeads } from "../redux/leadSlice.jsx";
 import { setUsers } from "../redux/userSlice.jsx";
 import { fetchRemindersApi } from "../api/fetchdata.jsx";
 import { setRemainders } from "../redux/remainderSlice.jsx";
+import RouteBoundary from "../permissions/RouteBoundary.jsx";
+import { usePermissions } from "../permissions/usePermissions.js";
+import { preloadAuthorizedData } from "../permissions/preload.js";
 // import {initSockets} from "../api/socketIO.jsx";
 // import { useSelector } from 'react-redux'
 // import { io } from 'socket.io-client'
@@ -19,6 +21,8 @@ import { setRemainders } from "../redux/remainderSlice.jsx";
 
 const Layout = () => {
   const dispatch = useDispatch();
+  const { status, can, snapshot, userId, token } = usePermissions();
+  const resourceKey = JSON.stringify([userId, token, status, snapshot?.role?.key, snapshot?.configurationVersion]);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
@@ -82,45 +86,48 @@ const Layout = () => {
   // }
   // },[])
 
+  // Clear cached Lead data before paint whenever identity or effective
+  // permissions change; old preloads are ignored by their cleanup guard.
+  useLayoutEffect(() => {
+    dispatch(setLeads([]));
+    dispatch(getAllDeletedLeads([]));
+    dispatch(clearCompanyDetail());
+    dispatch(setEngineerTaskCounts([]));
+  }, [dispatch, resourceKey]);
+
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const leads = await fetchLeads();
-        dispatch(setLeads(leads));
-
-        const engineersWithTaskCount = await fetchEngineersWithTaskCount();
-        dispatch(setEngineerTaskCounts(engineersWithTaskCount));
-
-        const remainders = await fetchRemindersApi();
-        console.log("Remainders:", remainders);
-        dispatch(setRemainders(remainders));
-
-        const fetchUsers = async () => {
-          try {
-            const { data } = await axiosInstance.get("/users");
-            dispatch(setUsers(data.data));
-            
-
-          } catch (err) {
-            console.log(`Fetching all users error : ${err.message}`);
-          }
-        };
-        fetchUsers();
-      } catch (err) {
-        console.log(`fetching all data error : ${err}`);
-      }
-    };
-    fetchData();
+    if (status !== 'ready') return;
+    let active = true;
+    void preloadAuthorizedData({
+      can, accessProfile: snapshot?.accessProfile || 'established', isActive: () => active,
+      requests: {
+        leads: fetchLeads,
+        engineers: fetchEngineersWithTaskCount,
+        reminders: fetchRemindersApi,
+        users: async () => (await axiosInstance.get('/users')).data.data,
+      },
+      onData: {
+        leads: (value) => dispatch(setLeads(value)),
+        engineers: (value) => dispatch(setEngineerTaskCounts(value)),
+        reminders: (value) => dispatch(setRemainders(value)),
+        users: (value) => dispatch(setUsers(value)),
+      },
+      onError: (key, error) => console.error(`Failed to load ${key}:`, error.message),
+    });
     const fetchActivityLogs = async()=> {
+      if (snapshot?.accessProfile === 'personal' || !can('audit_log', 'view')) return;
       try{
         const {data} = await axiosInstance.get('/logs')
-        dispatch(setLogs(data.data))
+        if (active) dispatch(setLogs(data.data))
       }catch(err){
         console.log(`Fetching logs error : ${err.message}`)
       }
     }
     fetchActivityLogs()
-  }, [dispatch]);
+    return () => { active = false; };
+  }, [dispatch, status, can, snapshot?.accessProfile, resourceKey]);
+
+  if (status !== 'ready') return <main className="p-4"><RouteBoundary>{null}</RouteBoundary></main>;
 
   return (
     <div className="flex w-full h-screen overflow-hidden">
@@ -130,7 +137,7 @@ const Layout = () => {
         <Navbar menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
 
         <main className="flex-1 p-4 bg-gray-100 overflow-auto">
-          <Outlet />
+          <RouteBoundary key={resourceKey}><Outlet /></RouteBoundary>
         </main>
       </div>
     </div>

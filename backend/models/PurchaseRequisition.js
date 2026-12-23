@@ -24,8 +24,12 @@ const schema = new mongoose.Schema({
   remarks: { type: String, trim: true, maxlength: 1000, default: "" },
   status: { type: String, enum: ["DRAFT", "PENDING", "APPROVED", "RFQ_CREATED", "PARTIALLY_ORDERED", "ORDERED", "REJECTED", "CANCELLED", "CLOSED"], default: "PENDING", index: true },
   items: { type: [lineSchema], validate: [(value) => value.length > 0, "At least one requisition item is required"] },
+  submittedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  submittedAt: { type: Date, default: null },
   approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   approvedAt: { type: Date, default: null },
+  rejectedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  rejectedAt: { type: Date, default: null },
   legacyIdentity: { type: Boolean, default: false },
 }, { timestamps: true, optimisticConcurrency: true, toJSON: { virtuals: true }, toObject: { virtuals: true } });
 schema.pre("validate", function (next) { if (this.items.some((line) => Number(line.orderedQuantity || 0) > Number(line.requestedQuantity))) return next(new Error("Ordered quantity cannot exceed requested quantity")); next(); });

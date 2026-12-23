@@ -5,6 +5,7 @@ import React,
 } from "react";
 
 import { Link } from "react-router-dom";
+import { usePermissions } from "../../permissions/usePermissions.js";
 
 import GRNTable from "../../components/procurement/GRNTable";
 
@@ -13,6 +14,7 @@ import {
 } from "../../services/grnService";
 
 const GRNList = () => {
+  const { can } = usePermissions();
   const [grns, setGrns] =
     useState([]);
 
@@ -40,12 +42,12 @@ const GRNList = () => {
           Goods Receipt Notes
         </h1>
 
-        <Link
+        {can('goods_receipt_grn', 'create') && <Link
           to="/procurement/grns/create"
           className="btn btn-primary"
         >
           Create GRN
-        </Link>
+        </Link>}
       </div>
 
       <div className="grid md:grid-cols-4 gap-4 mb-6">

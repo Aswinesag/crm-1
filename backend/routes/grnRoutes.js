@@ -12,36 +12,40 @@ const {
   reverseGRN,
 } = require("../controllers/grn/grnController");
 
-const { protect, restrictTo } = require("../middleware/auth");
+const { protect } = require("../middleware/auth");
+const { authorize } = require('../middleware/authorize');
+const { requireCompanySourceScopes } = require('../middleware/requireCompanySourceScopes');
 
-router.use(protect, restrictTo("Super Admin", "Admin"));
+router.use(protect);
 
 // ==============================================
 // CREATE GRN
 // ==============================================
-router.post("/", createGRN);
+const grnWriteSources = () => [authorize('purchase_orders', 'view'), authorize('suppliers', 'view'), authorize('warehouse_store', 'view'), authorize('products', 'view'), requireCompanySourceScopes('grn', 'purchase_order', 'vendor', 'warehouse', 'product_master')];
+router.post("/", authorize('goods_receipt_grn', 'create'), ...grnWriteSources(), createGRN);
 
 // ==============================================
 // GET ALL GRNS
 // ==============================================
-router.get("/", getAllGRNs);
+const grnReadSources = () => [authorize('purchase_orders', 'view'), authorize('suppliers', 'view'), authorize('warehouse_store', 'view'), authorize('products', 'view'), authorize('user_management', 'view'), requireCompanySourceScopes('grn', 'purchase_order', 'vendor', 'warehouse', 'product_master', 'user_directory')];
+router.get("/", authorize('goods_receipt_grn', 'view'), ...grnReadSources(), getAllGRNs);
 
-router.post("/:id/post", postGRN);
-router.post("/:id/reverse", reverseGRN);
+router.post("/:id/post", authorize('goods_receipt_grn', 'submit'), ...grnWriteSources(), authorize('inventory_stock', 'view'), requireCompanySourceScopes('inventory'), postGRN);
+router.post("/:id/reverse", authorize('goods_receipt_grn', 'edit'), ...grnWriteSources(), authorize('inventory_stock', 'view'), requireCompanySourceScopes('inventory'), reverseGRN);
 
 // ==============================================
 // GET SINGLE GRN
 // ==============================================
-router.get("/:id", getSingleGRN);
+router.get("/:id", authorize('goods_receipt_grn', 'view'), ...grnReadSources(), getSingleGRN);
 
 // ==============================================
 // UPDATE GRN
 // ==============================================
-router.put("/:id", updateGRN);
+router.put("/:id", authorize('goods_receipt_grn', 'edit'), ...grnWriteSources(), updateGRN);
 
 // ==============================================
 // DELETE GRN
 // ==============================================
-router.delete("/:id", deleteGRN);
+router.delete("/:id", authorize('goods_receipt_grn', 'delete'), requireCompanySourceScopes('grn'), deleteGRN);
 
 module.exports = router;

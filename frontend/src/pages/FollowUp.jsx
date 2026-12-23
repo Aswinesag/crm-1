@@ -1,3 +1,4 @@
+import { usePermissions } from "../permissions/usePermissions.js";
 import React, { useState } from "react";
 import "../css/scrollbar.css";
 import { IoIosSearch } from "react-icons/io";
@@ -10,6 +11,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { updateLeadStatus } from "../api/fetchdata.jsx";
 
 const FollowUp = () => {
+  const { can } = usePermissions();
   const dispatch = useDispatch();
   const leads = useSelector((state) => state.leads.leads);
 
@@ -197,12 +199,13 @@ const FollowUp = () => {
                       <select
                         value={lead.status}
                         onChange={handleChange(lead)}
+                        disabled={!can('leads', 'edit')}
                         className="bg-blue-100 px-2 py-1 rounded"
                       >
                         {[lead.status, "Quotation", "Converted", "Lost"]
                           .filter((v, i, a) => a.indexOf(v) === i)
                           .map((s) => (
-                            <option key={s}>{s}</option>
+                            <option key={s} disabled={['Quotation', 'Quotation Sent'].includes(s) && !can('quotations', 'edit')}>{s}</option>
                           ))}
                       </select>
                     </td>
@@ -231,7 +234,7 @@ const FollowUp = () => {
                         </Link>
 
                         {/* DELETE */}
-                        <button
+                        {can('leads', 'delete') && <button
                           className="text-red-500 hover:text-red-700 transition"
                           onClick={() =>
                             toast("Delete not implemented", {
@@ -240,7 +243,7 @@ const FollowUp = () => {
                           }
                         >
                           <FiTrash2 />
-                        </button>
+                        </button>}
 
                       </div>
                     </td>

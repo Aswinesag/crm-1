@@ -26,7 +26,7 @@ const prepareDraft = async (input, userId, existing = null) => {
   if (!validId(input.purchaseOrder)) throw fail("Valid Purchase Order is required");
   const po = await PurchaseOrder.findById(input.purchaseOrder).populate("items.item");
   if (!po) throw fail("Purchase Order not found", 404);
-  if (["CANCELLED", "RECEIVED"].includes(po.status)) throw fail("This Purchase Order cannot accept another GRN", 409);
+  if (!["APPROVED", "SENT", "PARTIALLY_RECEIVED"].includes(po.status)) throw fail("This Purchase Order cannot accept another GRN", 409);
   const warehouse = input.warehouse || po.warehouseId;
   if (!validId(warehouse) || !(await Warehouse.exists({ _id: warehouse }))) throw fail("Valid receiving warehouse is required");
   if (po.warehouseId && String(po.warehouseId) !== String(warehouse)) throw fail("GRN warehouse must match the Purchase Order warehouse", 409);
@@ -59,7 +59,7 @@ const post = async (id, userId) => {
       if (grn.status === "Posted") { result = { grn, alreadyPosted: true }; return; }
       if (grn.status !== "Draft") throw fail("Only a Draft GRN can be posted", 409);
       const po = await PurchaseOrder.findById(grn.purchaseOrder).session(session);
-      if (!po || po.status === "CANCELLED") throw fail("Purchase Order is unavailable for receipt", 409);
+      if (!po || !["APPROVED", "SENT", "PARTIALLY_RECEIVED"].includes(po.status)) throw fail("Purchase Order is unavailable for receipt", 409);
       for (const line of grn.items) {
         const poLine = po.items.id(line.poLineId);
         if (!poLine || poLine.itemType !== line.itemType || String(poLine.item) !== String(line.item)) throw fail("GRN line no longer matches its Purchase Order line", 409);

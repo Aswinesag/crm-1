@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -11,6 +12,7 @@ const PACKING_LISTS_KEY = "crm_packing_lists";
 const DISPATCH_ORDERS_KEY = "crm_dispatch_orders";
 
 const PackingList = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -422,13 +424,13 @@ const PackingList = () => {
             <option value="Completed">Completed</option>
           </select>
 
-          <div
+          {can('dispatch', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create Packing List</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -512,22 +514,22 @@ const PackingList = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewPacking(list)}
                       />
-                      <FiEdit
+                      {can('dispatch', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('dispatch', 'export') && <FiPrinter
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      <FiDownload
+                      />}
+                      {can('dispatch', 'export') && <FiDownload
                         className="text-cyan-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Download functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('dispatch', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeletePacking(list.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -976,12 +978,12 @@ const PackingList = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('dispatch', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print Packing List
-                </button>
+                </button>}
               </div>
             </div>
           </div>

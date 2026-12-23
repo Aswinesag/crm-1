@@ -12,7 +12,7 @@ const createVendor = async (req, res) => {
     if (!payload.vendorCode || !payload.vendorName) return res.status(400).json({ success: false, message: 'Vendor code and vendor name are required' });
     const vendor = await Vendor.create(payload);
     res.status(201).json({ success: true, message: 'Vendor created successfully', data: vendor });
-  } catch (error) { res.status(error.code === 11000 ? 409 : 400).json({ success: false, message: error.code === 11000 ? 'Vendor code, email, or GSTIN already exists' : error.message }); }
+  } catch (error) { res.status(error.code === 11000 ? 409 : 400).json({ success: false, message: error.code === 11000 ? 'Vendor code, email, or GSTIN already exists' : 'Unable to create vendor' }); }
 };
 
 const getAllVendors = async (req, res) => {
@@ -42,7 +42,7 @@ const updateVendor = async (req, res) => {
     const vendor = await Vendor.findByIdAndUpdate(req.params.id, cleanPayload(req.body), { new: true, runValidators: true });
     if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
     res.json({ success: true, message: 'Vendor updated successfully', data: vendor });
-  } catch (error) { res.status(error.code === 11000 ? 409 : 400).json({ success: false, message: error.code === 11000 ? 'Vendor code, email, or GSTIN already exists' : error.message }); }
+  } catch (error) { res.status(error.code === 11000 ? 409 : 400).json({ success: false, message: error.code === 11000 ? 'Vendor code, email, or GSTIN already exists' : 'Unable to update vendor' }); }
 };
 
 const deleteVendor = async (req, res) => {

@@ -10,8 +10,10 @@ import axiosInstance from "../api/axiosInstance.jsx";
 import { useDispatch, useSelector } from "react-redux";
 import { clearCompanyDetail, createLead, setCompanyDetail, setEngineerTaskCounts } from "../redux/leadSlice.jsx";
 import { fetchEngineersWithTaskCount } from "../api/fetchdata.jsx";
+import { usePermissions } from "../permissions/usePermissions.js";
 
 const CreateNewLead = () => {
+  const { can } = usePermissions();
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
@@ -299,7 +301,9 @@ const handleAutoFillCompany = async (e) => {
 
   phone: `+${phoneCode}-${formData.phone}`,
 
-  ...(formData.assignedTo && {
+  assignedTo: "",
+  engineer_id: "",
+  ...(can('leads', 'assign') && formData.engineer_id && {
     assignedTo: formData.assignedTo,
     engineer_id: formData.engineer_id
   })
@@ -534,6 +538,7 @@ const handleAutoFillCompany = async (e) => {
               <FaUserTie className="text-gray-400" />
               <select
                 className="outline-none w-full"
+                disabled={!can('leads', 'assign')}
                 value={
                   formData.assignedTo
                     ? JSON.stringify({
@@ -553,7 +558,7 @@ const handleAutoFillCompany = async (e) => {
                       id: eng._id,
                     })}
                   >
-                    {eng.name} ({eng.assignedTaskCount} tasks)
+                    {eng.name} ({eng.taskCount} tasks)
                   </option>
                 ))}
               </select>

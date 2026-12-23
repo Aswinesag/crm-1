@@ -60,6 +60,7 @@ export const {
   setEngineerTaskCounts,
   setCompanyDetail,
   clearCompanyDetail,
+  getAllDeletedLeads,
 } = leadSclice.actions;
 
 export default leadSclice.reducer;

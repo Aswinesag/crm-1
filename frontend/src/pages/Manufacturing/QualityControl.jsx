@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { usePermissions } from "../../permissions/usePermissions.js";
 import { Link } from "react-router-dom";
 import { FiPlus, FiEdit, FiEye, FiTrash2, FiDownload, FiPrinter } from "react-icons/fi";
 import { IoIosSearch } from "react-icons/io";
@@ -6,6 +7,7 @@ import toast, { Toaster } from "react-hot-toast";
 import Card from "../../components/Card.jsx";
 
 const QualityControl = () => {
+  const { can } = usePermissions();
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -266,13 +268,13 @@ const QualityControl = () => {
             <option value="Pending">Pending</option>
           </select>
 
-          <div
+          {can('production', 'create') && <div
             className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer"
             onClick={() => setShowCreateModal(true)}
           >
             <FiPlus />
             <button className="cursor-pointer">Create QC Record</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -330,6 +332,7 @@ const QualityControl = () => {
                     <select
                       value={qc.status}
                       onChange={(e) => handleStatusChange(qc.id, e.target.value)}
+                      disabled={!can('production', 'edit')}
                       className={`px-2 py-1 rounded-full text-xs font-medium border-0 cursor-pointer focus:outline-none ${
                         qc.status === "Pass"
                           ? "bg-green-100 text-green-700"
@@ -352,18 +355,18 @@ const QualityControl = () => {
                         className="text-blue-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleViewQC(qc)}
                       />
-                      <FiEdit
+                      {can('production', 'edit') && <FiEdit
                         className="text-green-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Edit functionality coming soon")}
-                      />
-                      <FiPrinter
+                      />}
+                      {can('production', 'export') && <FiPrinter
                         className="text-purple-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => toast.info("Print functionality coming soon")}
-                      />
-                      <FiTrash2
+                      />}
+                      {can('production', 'delete') && <FiTrash2
                         className="text-red-500 cursor-pointer hover:scale-110 transition"
                         onClick={() => handleDeleteQC(qc.id)}
-                      />
+                      />}
                     </div>
                   </td>
                 </tr>
@@ -665,12 +668,12 @@ const QualityControl = () => {
                 >
                   Close
                 </button>
-                <button
+                {can('production', 'export') && <button
                   onClick={() => toast.info("Print functionality coming soon")}
                   className="px-6 py-2 bg-[#FB6514] text-white rounded-md cursor-pointer hover:bg-[#e55a0d]"
                 >
                   Print QC Report
-                </button>
+                </button>}
               </div>
             </div>
           </div>

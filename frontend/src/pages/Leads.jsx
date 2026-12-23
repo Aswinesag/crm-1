@@ -16,9 +16,12 @@ import { setEngineerTaskCounts } from "../redux/leadSlice.jsx";
 import axiosInstance from "../api/axiosInstance.jsx";
 import { PencilIcon } from "@heroicons/react/24/outline";
 import { FaEye } from "react-icons/fa";
+import { usePermissions } from "../permissions/usePermissions.js";
 
 
 const Leads = () => {
+  const { can, snapshot } = usePermissions();
+  const established = snapshot?.accessProfile === 'established';
   const dispatch = useDispatch();
   const navigate = useNavigate();
   // NEW state for upload loader
@@ -36,10 +39,7 @@ const Leads = () => {
         dispatch(
           updateLead({
             id: leadId,
-            changes: {
-              assignedTo: newAssignedTo.name,
-              engineer_id: newAssignedTo.id,
-            },
+            changes: updated,
           })
         );
       }
@@ -184,6 +184,7 @@ const Leads = () => {
   };
 
   const handleUploadLeads = () => {
+    if (!established || !can('leads', 'create')) return;
     const input = document.createElement("input");
     input.type = "file";
     input.accept = ".xlsx";
@@ -304,17 +305,17 @@ const Leads = () => {
             <option value="Lost">Not Qualified</option>
           </select>
 
-          <Link to="/leads/create">
+          {can('leads', 'create') && <Link to="/leads/create">
             <div className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer">
               <div>+</div>
               <button className="cursor-pointer">Create Leads</button>
             </div>
-          </Link>
+          </Link>}
 
-          <div className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer">
+          {established && can('leads', 'create') && <div className="flex gap-2 bg-[#FB6514] px-3 py-2 rounded-md text-white items-center font-medium cursor-pointer">
             <GoUpload />
             <button type="button" className="cursor-pointer" onClick={handleUploadLeads}>Upload Leads</button>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -384,6 +385,7 @@ const Leads = () => {
                   <td className="p-3 border-b border-gray-300">
                     <select
                       className="bg-blue-100 border-2 border-blue-300 rounded-md px-2 py-1 focus:outline-none"
+                      disabled={!can('leads', 'edit')}
                       value={lead.status}
                       onChange={handleChange(lead)}
                     >
@@ -396,6 +398,7 @@ const Leads = () => {
                   <td className="p-3 border-b border-gray-300">
                     <select
                       className="bg-yellow-100 border-2 border-yellow-300 rounded-md px-2 py-1 focus:outline-none"
+                      disabled={!can('leads', 'assign')}
                       value={
                         lead.assignedTo
                           ? JSON.stringify({
@@ -429,7 +432,7 @@ const Leads = () => {
                             id: eng._id,
                           })}
                         >
-                          {eng.name} ({eng.assignedTaskCount})
+                          {eng.name} ({eng.taskCount})
                         </option>
                       ))}
                     </select>
@@ -447,10 +450,10 @@ const Leads = () => {
                     />
 
                     {/* DELETE ICON */}
-                    <MdDelete
+                    {can('leads', 'delete') && <MdDelete
                       className="text-red-500 cursor-pointer hover:scale-110 transition"
                       onClick={() => openDeleteModal(lead)}
-                    />
+                    />}
 
                   </div>
                 </td>

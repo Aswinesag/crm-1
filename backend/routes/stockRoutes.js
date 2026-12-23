@@ -1,6 +1,8 @@
 const express = require("express");
 
 const router = express.Router();
+const { protect } = require('../middleware/auth');
+const { authorize } = require('../middleware/authorize');
 const blockLegacyMaterialWrites = require("../middleware/blockLegacyMaterialWrites");
 
 const {
@@ -14,10 +16,12 @@ const {
   getStockTransactions,
 } = require("../controllers/stockTransactionController");
 
-router.post("/in", blockLegacyMaterialWrites);
+router.use(protect);
 
-router.post("/out", blockLegacyMaterialWrites);
+router.post("/in", authorize('inventory_stock', 'create'), blockLegacyMaterialWrites);
 
-router.get("/transactions", getStockTransactions);
+router.post("/out", authorize('inventory_stock', 'create'), blockLegacyMaterialWrites);
+
+router.get("/transactions", authorize('inventory_stock', 'view'), getStockTransactions);
 
 module.exports = router;

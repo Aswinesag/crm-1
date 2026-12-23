@@ -3,6 +3,7 @@ const AccountsPayable = require("../models/AccountsPayable");
 const PurchaseBill = require("../models/PurchaseBill");
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
+const safeSearch = (value) => String(value || '').trim().slice(0, 120).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const startOfBusinessDay = (value = new Date()) => { const date = new Date(value); return new Date(date.getFullYear(), date.getMonth(), date.getDate()); };
 const agingFor = (ap, now = new Date()) => {
   const outstanding = Number(ap.outstandingAmountMinor || 0); if (!outstanding || !ap.dueDate) return { overdue: false, daysOverdue: 0, agingBucket: "CURRENT" };
@@ -24,7 +25,7 @@ const list = async (query = {}) => {
   const page = Math.max(1, Number(query.page) || 1), limit = Math.min(100, Math.max(1, Number(query.limit) || 10)), filter = {};
   if (query.supplier && mongoose.isValidObjectId(query.supplier)) filter.supplier = query.supplier; if (query.status) filter.status = query.status;
   if (query.dueFrom || query.dueTo) { filter.dueDate = {}; if (query.dueFrom) filter.dueDate.$gte = new Date(query.dueFrom); if (query.dueTo) { const to = new Date(query.dueTo); to.setHours(23, 59, 59, 999); filter.dueDate.$lte = to; } }
-  if (query.search) { const bills = await PurchaseBill.find({ $or: [{ billNumber: { $regex: query.search, $options: "i" } }, { supplierInvoiceNumber: { $regex: query.search, $options: "i" } }] }).distinct("_id"); filter.purchaseBill = { $in: bills }; }
+  if (query.search) { const pattern = safeSearch(query.search); const bills = await PurchaseBill.find({ $or: [{ billNumber: { $regex: pattern, $options: "i" } }, { supplierInvoiceNumber: { $regex: pattern, $options: "i" } }] }).distinct("_id"); filter.purchaseBill = { $in: bills }; }
   if (query.paymentStatus === "UNPAID") { filter.paidAmountMinor = 0; filter.outstandingAmountMinor = { $gt: 0 }; } else if (query.paymentStatus === "PARTIALLY_PAID") { filter.paidAmountMinor = { $gt: 0 }; filter.outstandingAmountMinor = { $gt: 0 }; } else if (query.paymentStatus === "PAID") filter.outstandingAmountMinor = 0;
   if (String(query.overdue) === "true") { filter.outstandingAmountMinor = { $gt: 0 }; filter.dueDate = { ...(filter.dueDate || {}), $lt: startOfBusinessDay() }; }
   const [rows, total] = await Promise.all([AccountsPayable.find(filter).populate("supplier", "vendorCode vendorName email").populate("purchaseBill", "billNumber supplierInvoiceNumber purchaseOrder status paymentStatus").sort({ dueDate: 1, createdAt: -1 }).skip((page - 1) * limit).limit(limit), AccountsPayable.countDocuments(filter)]);
