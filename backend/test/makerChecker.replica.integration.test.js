@@ -175,6 +175,50 @@ test('real replica-set maker-checker, conversion, transaction rollback and concu
     await assert.rejects(grns.prepareDraft({ purchaseOrder: po._id, warehouse: warehouse._id, items: [{ poLineId: po.items[0]._id, quantityReceived: 1 }] }, maker), /cannot accept/);
   });
 
+  await t.test('foreign warehouse, PO line and supplier cannot be substituted', async () => {
+    const foreignWarehouse = await Warehouse.create({ warehouseCode: 'MC-FOREIGN', warehouseName: 'Foreign Warehouse', location: 'Test' });
+    const foreignVendor = await Vendor.create({ vendorCode: 'MC-OTHER', vendorName: 'Other Vendor', email: 'mc-other@example.test' });
+    const po = await PurchaseOrder.create({ poNumber: 'MC-RELATIONSHIP', vendorId: vendor._id, warehouseId: warehouse._id, items: [{ itemType: 'RawMaterial', item: material._id, quantity: 2 }], status: 'APPROVED', createdBy: maker });
+    const beforeGRN = await GRN.countDocuments({ purchaseOrder: po._id });
+    await assert.rejects(grns.prepareDraft({ purchaseOrder: po._id, warehouse: foreignWarehouse._id, items: [{ poLineId: po.items[0]._id, quantityReceived: 1 }] }, maker), /warehouse must match/i);
+    await assert.rejects(grns.prepareDraft({ purchaseOrder: po._id, warehouse: warehouse._id, items: [{ poLineId: new mongoose.Types.ObjectId(), quantityReceived: 1 }] }, maker), /does not match a Purchase Order line/i);
+    await assert.rejects(bills.preview({ purchaseOrder: po._id, supplier: foreignVendor._id, lines: [{ poLineId: po.items[0]._id, quantity: 1, unitPrice: 1 }] }), /Supplier must match/i);
+    assert.equal(await GRN.countDocuments({ purchaseOrder: po._id }), beforeGRN);
+    assert.equal(await PurchaseBill.countDocuments({ purchaseOrder: po._id }), 0);
+  });
+
+  await t.test('RFQ vendor deleted during conversion cannot be recorded', async () => {
+    const disposableVendor = await Vendor.create({ vendorCode: 'MC-RACE-V', vendorName: 'Racing Vendor', email: 'mc-race@example.test' });
+    const pr = await draftPR();
+    assert.equal((await transition(prController.updatePurchaseRequisitionStatus, pr._id, submitter, 'PENDING')).code, 200);
+    assert.equal((await transition(prController.updatePurchaseRequisitionStatus, pr._id, checker, 'APPROVED')).code, 200);
+    let reached; const arrived = new Promise((resolve) => { reached = resolve; }); let release; const gate = new Promise((resolve) => { release = resolve; });
+    const original = Vendor.findOneAndUpdate; let waiting = true;
+    Vendor.findOneAndUpdate = async function (...args) { if (waiting && args[1]?.$inc?.__v) { waiting = false; reached(); await gate; } return original.apply(this, args); };
+    let pending;
+    try { pending = procurement.createRFQFromPR(pr._id, { vendorIds: [disposableVendor._id] }, maker); await arrived; await Vendor.deleteOne({ _id: disposableVendor._id }); }
+    finally { release(); }
+    try { await assert.rejects(pending, /selected vendors are invalid/i); } finally { Vendor.findOneAndUpdate = original; }
+    assert.equal(await RFQ.countDocuments({ sourceRequisition: pr._id }), 0);
+    assert.equal((await PurchaseRequisition.findById(pr._id)).status, 'APPROVED');
+  });
+
+  await t.test('PO warehouse deleted during conversion rolls back RFQ and PR allocations', async () => {
+    const fixture = await prepareRFQ();
+    const disposableWarehouse = await Warehouse.create({ warehouseCode: 'MC-RACE-WH', warehouseName: 'Racing Warehouse', location: 'Test' });
+    const input = { ...fixture.input, warehouseId: disposableWarehouse._id };
+    let reached; const arrived = new Promise((resolve) => { reached = resolve; }); let release; const gate = new Promise((resolve) => { release = resolve; });
+    const original = Warehouse.findOneAndUpdate; let waiting = true;
+    Warehouse.findOneAndUpdate = async function (...args) { if (waiting && args[1]?.$inc?.__v) { waiting = false; reached(); await gate; } return original.apply(this, args); };
+    let pending;
+    try { pending = procurement.createPOFromRFQ(fixture.rfq._id, input, maker); await arrived; await Warehouse.deleteOne({ _id: disposableWarehouse._id }); }
+    finally { release(); }
+    try { await assert.rejects(pending, /Warehouse not found/i); } finally { Warehouse.findOneAndUpdate = original; }
+    assert.equal(await PurchaseOrder.countDocuments({ sourceRFQ: fixture.rfq._id }), 0);
+    assert.equal((await RFQ.findById(fixture.rfq._id)).items[0].orderedQuantity, 0);
+    assert.equal((await PurchaseRequisition.findById(fixture.pr._id)).items[0].orderedQuantity, 0);
+  });
+
   await t.test('real SuperAdminGuard serialization preserves an active administrator', async () => {
     const users = await User.create([{ name: 'Test A', email: 'super-a@example.test', password: 'test-pass', phoneNum: '1', role: 'Super Admin' }, { name: 'Test B', email: 'super-b@example.test', password: 'test-pass', phoneNum: '2', role: 'Super Admin' }]);
     const remove = (id) => withSuperAdminRemovalGuard({ mutate: async (session) => { const user = await User.findById(id).session(session); await assertNotLastActiveSuperAdmin({ user, UserModel: User, session }); user.userDeleted = true; await user.save({ session }); } });

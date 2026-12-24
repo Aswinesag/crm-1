@@ -37,6 +37,14 @@ test('Inventory visibility uses backend scope and fails closed when scope metada
   const invalidPair = response('admin'); invalidPair.data.inventoryScope = 'warehouse_membership'; assert.throws(() => parseSnapshot(invalidPair), /inventory scope/);
 });
 
+test('product master routes require product and category view for company actors', () => {
+  for (const path of ['/product-master/products', '/product-master/raw-materials', '/product-master/components']) {
+    assert.equal(routeVisible(path, () => true, 'established'), true);
+    assert.equal(routeVisible(path, (module, action) => !(module === 'product_categories' && action === 'view'), 'established'), false);
+    assert.equal(routeVisible(path, (module, action) => !(module === 'products' && action === 'view'), 'established'), false);
+  }
+});
+
 test('company Inventory routes retain required source permissions', () => {
   for (const route of ['/inventory/overview', '/inventory/stock-in', '/inventory/stock-out', '/inventory/transfer', '/inventory/audit', '/inventory/transactions', '/inventory/reorder-alerts']) {
     for (const source of ['products', 'product_categories', 'warehouse_store']) {
