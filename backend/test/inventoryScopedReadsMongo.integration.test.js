@@ -58,6 +58,12 @@ test('transaction history and reorder alerts use persisted warehouse scope', asy
   await InventoryBalance.create([{ itemType: 'RawMaterial', item: item._id, warehouse: a._id, quantity: 1 }, { itemType: 'RawMaterial', item: item._id, warehouse: b._id, quantity: 1 }, { itemType: 'RawMaterial', item: item._id, warehouse: c._id, quantity: 100 }, { itemType: 'RawMaterial', item: low._id, warehouse: b._id, quantity: 0 }, { itemType: 'RawMaterial', item: hidden._id, warehouse: c._id, quantity: 1 }]);
   assert.equal((await request('/api/inventory/stock-in', tokens.inventory_store_manager, 'POST', { itemType: 'RawMaterial', item: String(item._id), warehouse: String(a._id), quantity: 1, requestId: crypto.randomUUID() })).status, 503);
   await InventoryBalance.collection.createIndex({ itemType: 1, item: 1, warehouse: 1 }, { unique: true });
+  // Explicit synthetic assignments replace the former balance-implies-access
+  // fixture assumption; the unlinked item and foreign warehouse remain unassigned.
+  for (const [warehouse, assignedItem] of [[a, item], [b, item], [b, low]]) {
+    const assigned = await request(`/api/warehouses/${warehouse._id}/items`, root, 'POST', { itemType: 'RawMaterial', item: String(assignedItem._id) });
+    assert.equal(assigned.status, 201);
+  }
   const makeTx = (warehouse, record, day, movementType) => ({ itemType: 'RawMaterial', item: record._id, warehouse: warehouse._id, quantity: 1, movementType, beforeQuantity: 0, afterQuantity: 1, performedBy: users.super_admin._id, createdAt: new Date(`${day}T12:00:00Z`), updatedAt: new Date(`${day}T12:00:00Z`) });
   const [one, two, foreign] = await InventoryTransaction.create([makeTx(a, item, '2026-01-01', 'StockIn'), makeTx(b, low, '2026-01-02', 'StockOut'), { ...makeTx(c, hidden, '2026-01-03', 'StockIn'), quantity: 100 }]);
   await InventoryTransaction.collection.insertOne({ ...makeTx(a, item, '2026-01-04', 'StockIn'), warehouse: [a._id] });

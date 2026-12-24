@@ -4,6 +4,7 @@ import { usePermissions } from "../permissions/usePermissions.js";
 import { FiEdit2, FiPlus, FiSearch, FiTrash2, FiX } from "react-icons/fi";
 import { createSetting, deleteSetting, listSettings, updateSetting } from "../services/productSettingsService.js";
 import WarehouseMemberships from './WarehouseMemberships.jsx';
+import WarehouseItemAssignments from './WarehouseItemAssignments.jsx';
 
 const emptyForm = (fields) => Object.fromEntries(fields.map((field) => [field.name, field.defaultValue ?? ""]));
 const getValue = (record, path) => path.split(".").reduce((value, key) => value?.[key], record);
@@ -12,6 +13,7 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
   const { can, snapshot } = usePermissions();
   const canChangeSettings = ['admin', 'super_admin'].includes(snapshot?.role?.key);
   const [membershipWarehouse, setMembershipWarehouse] = useState(null);
+  const [itemWarehouse, setItemWarehouse] = useState(null);
   const permissionModule = resource === "warehouses" ? "warehouse_store" : "product_categories";
   const [records, setRecords] = useState([]);
   const [options, setOptions] = useState({});
@@ -81,6 +83,7 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
       {canChangeSettings && can(permissionModule, "create") && <button onClick={openCreate} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-orange-500 px-5 py-2.5 font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-orange-600 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-orange-200"><FiPlus /> Add {singular}</button>}
     </div>
 
+    {resource === 'warehouses' && canChangeSettings && can('warehouse_store', 'view') && can('warehouse_store', 'assign') && can('products', 'view') && can('products', 'assign') && can('product_categories', 'view') && <label className="mt-4 block max-w-md text-sm">Manage item assignments for a warehouse on this page<select value="" onChange={(event) => setItemWarehouse(records.find((row) => row._id === event.target.value) || null)} className="mt-1 w-full rounded border p-2"><option value="">Choose warehouse</option>{records.map((row) => <option key={row._id} value={row._id}>{row.warehouseName}</option>)}</select></label>}
     <div className={`mt-5 grid gap-3 ${hasStatus ? "sm:grid-cols-3" : "sm:grid-cols-1"}`}>
       <div className="rounded-xl border border-orange-100 bg-orange-50 p-4"><p className="text-sm text-orange-700">Visible on this page</p><p className="mt-1 text-2xl font-bold text-orange-900">{stats.total}</p></div>
       {hasStatus && <><div className="rounded-xl border border-green-100 bg-green-50 p-4"><p className="text-sm text-green-700">Active</p><p className="mt-1 text-2xl font-bold text-green-900">{stats.active}</p></div><div className="rounded-xl border border-gray-200 bg-gray-50 p-4"><p className="text-sm text-gray-600">Inactive</p><p className="mt-1 text-2xl font-bold text-gray-900">{stats.inactive}</p></div></>}
@@ -99,6 +102,7 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
     </div>
 
     {membershipWarehouse && <WarehouseMemberships warehouse={membershipWarehouse} onClose={() => setMembershipWarehouse(null)} />}
+    {itemWarehouse && <WarehouseItemAssignments warehouse={itemWarehouse} onClose={() => setItemWarehouse(null)} />}
     {modalOpen && <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setModalOpen(false); }}>
       <form onSubmit={submit} className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b px-6 py-4"><h2 className="text-lg font-semibold">{editingId ? "Edit" : "Add"} {singular}</h2><button type="button" onClick={() => setModalOpen(false)} className="rounded p-2 text-gray-500 hover:bg-gray-100" aria-label="Close"><FiX /></button></div>

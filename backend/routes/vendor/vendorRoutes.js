@@ -8,7 +8,7 @@ const { createVendor, getAllVendors, getVendorById, updateVendor, deleteVendor }
 const router = express.Router();
 router.use(protect);
 router.route('/').get(authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), getAllVendors).post(authorize('suppliers', 'create'), requireCompanySourceScopes('vendor'), createVendor);
-router.route('/:id').get(authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), getVendorById).put(authorize('suppliers', 'edit'), requireCompanySourceScopes('vendor'), updateVendor).delete(authorize('suppliers', 'delete'), requireCompanySourceScopes('vendor'), deleteVendor);
+router.route('/:id').get(authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), getVendorById).put(authorize('suppliers', 'edit'), authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), updateVendor).delete(authorize('suppliers', 'delete'), authorize('suppliers', 'view'), requireCompanySourceScopes('vendor'), deleteVendor);
 router.put('/:vendorId/materials', authorize('suppliers', 'edit'), blockLegacyMaterialWrites);
 
 module.exports = router;

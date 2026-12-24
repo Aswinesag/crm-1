@@ -1,6 +1,5 @@
 const Vendor = require('../../models/Vendor');
-const AccountsPayable = require('../../models/AccountsPayable');
-const SupplierPayment = require('../../models/SupplierPayment');
+const { assertHardDeleteSafe } = require('../../services/referenceProtectionService');
 
 const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const editableFields = ['vendorCode', 'vendorName', 'contactPerson', 'email', 'phone', 'alternatePhone', 'gstNumber', 'addressLine1', 'addressLine2', 'city', 'state', 'country', 'postalCode', 'paymentTerms', 'status', 'notes'];
@@ -47,12 +46,8 @@ const updateVendor = async (req, res) => {
 
 const deleteVendor = async (req, res) => {
   try {
-    const vendor = await Vendor.findById(req.params.id);
-    if (!vendor) return res.status(404).json({ success: false, message: 'Vendor not found' });
-    if (await AccountsPayable.exists({ supplier: vendor._id }) || await SupplierPayment.exists({ supplier: vendor._id })) return res.status(409).json({ success: false, message: 'Vendor cannot be deleted because Accounts Payable or Supplier Payment history depends on it; deactivate the vendor instead' });
-    await vendor.deleteOne();
-    res.json({ success: true, message: 'Vendor deleted successfully' });
-  } catch (_) { res.status(500).json({ success: false, message: 'Unable to delete vendor' }); }
+    await assertHardDeleteSafe('vendor', req.params.id);
+  } catch (error) { res.status(error.statusCode || 503).json({ success: false, ...(error.publicCode ? { code: error.publicCode } : {}), message: error.publicCode ? error.message : 'Unable to verify vendor references' }); }
 };
 
 // Material assignment belongs to the deliberately retired legacy Material design.
