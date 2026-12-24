@@ -30,6 +30,7 @@ const PurchaseOrder = require('../models/PurchaseOrder');
 const Vendor = require('../models/Vendor');
 const RawMaterial = require('../models/RawMaterial');
 const purchaseOrderController = require('../controllers/purchaseOrder/purchaseOrderController');
+const { validateCanonicalLines } = require('../services/procurementIdentityService');
 const leadController = require('../controllers/leadController');
 const Lead = require('../models/Lead');
 const PermissionRegistry = require('../models/PermissionRegistry');
@@ -302,6 +303,33 @@ test('direct Purchase Order creation ignores a client-supplied approved status',
     RawMaterial.exists = originalMaterialExists;
     PurchaseOrder.create = originalCreate;
   }
+});
+
+test('direct Purchase Orders reject forged line lineage, receipt counts and prototype item types', async (t) => {
+  const vendor = new mongoose.Types.ObjectId(), material = new mongoose.Types.ObjectId(); let writes = 0;
+  t.mock.method(Vendor, 'exists', async () => true);
+  t.mock.method(RawMaterial, 'exists', async () => true);
+  t.mock.method(PurchaseOrder, 'create', async () => { writes++; return {}; });
+  const base = { itemType: 'RawMaterial', item: material, quantity: 1 };
+  for (const field of ['_id', 'sourcePR', 'sourcePRLine', 'sourceRFQ', 'sourceRFQLine', 'sourceQuotation', 'receivedQuantity']) {
+    const result = response();
+    await purchaseOrderController.createPurchaseOrder({ user: { _id: vendor }, body: { vendorId: vendor, items: [{ ...base, [field]: field === 'receivedQuantity' ? 1 : material }] } }, result.res);
+    assert.equal(result.state.statusCode, 400, field);
+  }
+  for (const bad of [{ ...base, itemType: 'constructor' }, { ...base, item: [material] }]) {
+    const result = response(); await purchaseOrderController.createPurchaseOrder({ user: { _id: vendor }, body: { vendorId: vendor, items: [bad] } }, result.res);
+    assert.equal(result.state.statusCode, 400);
+  }
+  assert.equal(writes, 0);
+});
+
+test('requisition item identity rejects prototype keys and malformed references before lookups', async (t) => {
+  let reads = 0; t.mock.method(RawMaterial, 'findById', () => { reads++; throw Error('unexpected lookup'); });
+  const id = new mongoose.Types.ObjectId();
+  for (const line of [null, { itemType: 'constructor', item: id }, { itemType: ['RawMaterial'], item: id }, { itemType: 'RawMaterial', item: [id] }]) {
+    await assert.rejects(validateCanonicalLines([line]), /Invalid canonical procurement item identity/);
+  }
+  assert.equal(reads, 0);
 });
 
 test('lead record scope also applies to deleted lists, assignment, deletion and quotation sending', async () => {

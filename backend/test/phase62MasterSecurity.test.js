@@ -118,10 +118,19 @@ test('all hardened route variants retain their exact action gate and source-scop
     for (const [method, suffix, action] of [['get', '', 'view'], ['post', '', 'create'], ['get', '/:id', 'view'], ['put', '/:id', 'edit'], ['delete', '/:id', 'delete'], ['patch', '/:id/status', 'edit']]) {
       check(productRoutes, method, path + suffix, 'products', action, ['product_master']);
     }
+    for (const [method, suffix] of [['post', ''], ['put', '/:id'], ['delete', '/:id'], ['patch', '/:id/status']]) {
+      const handlers = productRoutes.stack.find((entry) => entry.route?.path === path + suffix && entry.route.methods[method]).route.stack.filter((entry) => entry.method === method).map((entry) => entry.handle);
+      for (const moduleKey of ['products', 'product_categories']) assert.ok(handlers.some((handler) => handler.rbac?.moduleKey === moduleKey && handler.rbac?.actionKey === 'view'), `${method} ${path} requires ${moduleKey}:view`);
+      assert.ok(handlers.some((handler) => handler.sourceScopes?.includes('product_categories')));
+    }
   }
   for (const path of ['/categories', '/subcategories', '/brands', '/units', '/hsn-codes']) {
     for (const [method, suffix, action] of [['get', '', 'view'], ['post', '', 'create'], ['get', '/:id', 'view'], ['put', '/:id', 'edit'], ['delete', '/:id', 'delete']]) {
       check(settingsRoutes, method, path + suffix, 'product_categories', action, ['product_categories']);
+    }
+    for (const [method, suffix] of [['post', ''], ['put', '/:id'], ['delete', '/:id']]) {
+      const handlers = settingsRoutes.stack.find((entry) => entry.route?.path === path + suffix && entry.route.methods[method]).route.stack.filter((entry) => entry.method === method).map((entry) => entry.handle);
+      assert.ok(handlers.some((handler) => handler.rbac?.moduleKey === 'product_categories' && handler.rbac?.actionKey === 'view'), `${method} ${path} requires category view`);
     }
   }
   for (const [router, moduleKey, source] of [[warehouseRoutes, 'warehouse_store', 'warehouse'], [vendorRoutes, 'suppliers', 'vendor']]) {

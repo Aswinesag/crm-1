@@ -53,14 +53,17 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
     inactive: records.filter((record) => record.status === "Inactive").length,
   }), [records]);
 
-  const openCreate = () => { setEditingId(null); setForm(emptyForm(fields)); setModalOpen(true); };
+  const allowedAction = (action) => canChangeSettings && can(permissionModule, 'view') && can(permissionModule, action);
+  const openCreate = () => { if (!allowedAction('create')) return; setEditingId(null); setForm(emptyForm(fields)); setModalOpen(true); };
   const openEdit = (record) => {
+    if (!allowedAction('edit')) return;
     setEditingId(record._id);
     setForm(Object.fromEntries(fields.map((field) => [field.name, field.type === "relation" ? getValue(record, `${field.name}._id`) || "" : record[field.name] ?? ""])));
     setModalOpen(true);
   };
   const submit = async (event) => {
     event.preventDefault();
+    if (!allowedAction(editingId ? 'edit' : 'create')) return;
     setSaving(true);
     try {
       if (editingId) await updateSetting(resource, editingId, form);
@@ -72,6 +75,7 @@ const ProductSettingPage = ({ title, singular, resource, fields, columns, hasSta
     finally { setSaving(false); }
   };
   const remove = async (record) => {
+    if (!allowedAction('delete')) return;
     if (!window.confirm(`Delete ${singular.toLowerCase()} “${record.name || record.hsnCode || record.warehouseName}”?`)) return;
     try { await deleteSetting(resource, record._id); toast.success(`${singular} deleted`); await load(); }
     catch (error) { toast.error(error.response?.data?.message || `Unable to delete ${singular.toLowerCase()}`); }
