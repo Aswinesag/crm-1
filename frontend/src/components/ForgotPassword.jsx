@@ -32,13 +32,14 @@ const ForgotPassword = () => {
 
       <div className="bg-white w-md rounded-xl p-7 shadow-lg mx-3">
 
-        <h1 className="text-3xl font-bold text-orange-600 text-center">Forgot Password</h1>
+        <h1 className="text-3xl font-bold text-orange-700 text-center">Forgot Password</h1>
 
         <div className="mt-5 flex flex-col gap-3">
 
             <div className="flex flex-col gap-2">
-                <label className="text-gray-950 text-lg">Email</label>
+                <label htmlFor="recovery-email" className="text-gray-950 text-lg">Email</label>
                 <input
+                  id="recovery-email"
                   type="email"
                   value={email}
                   onChange={(e)=>setEmail(e.target.value)}
@@ -48,7 +49,7 @@ const ForgotPassword = () => {
             </div>
 
             <button 
-              className={`bg-orange-600 text-white p-3 rounded-md mt-5 font-semibold text-lg ${loading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`} 
+              className={`bg-orange-700 text-white p-3 rounded-md mt-5 font-semibold text-lg ${loading ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-orange-800'}`}
               type='button'
               onClick={()=>!loading && handleSendEmail(email)}
             >
@@ -56,7 +57,7 @@ const ForgotPassword = () => {
             </button>
 
             <div className='text-end mt-3'>
-                <Link to='/login' className='text-orange-600 cursor-pointer'>Have an account, SignIn!</Link>
+                <Link to='/login' className='text-orange-700 cursor-pointer hover:underline'>Have an account, SignIn!</Link>
             </div>  
 
         </div>

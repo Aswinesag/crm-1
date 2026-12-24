@@ -84,6 +84,9 @@ test('warehouse transfers enforce membership and transaction races through HTTP'
   assert.equal(await InventoryTransaction.countDocuments(), 0);
   // Create only in this verified, disposable database; production indexes are untouched.
   await InventoryBalance.collection.createIndex({ itemType: 1, item: 1, warehouse: 1 }, { unique: true });
+  // POL-04 requires explicit assignments independently of membership or stock.
+  const assign = async (record) => { for (const warehouse of [a, b]) assert.equal((await request(`/api/warehouses/${warehouse._id}/items`, root, 'POST', { itemType: 'RawMaterial', item: String(record._id) })).status, 201); };
+  await assign(item);
   let token = tokens.inventory_store_manager;
   assert.equal((await transfer(token)).status, 404);
   await User.updateOne({ _id: inventory._id }, { $set: { isWork: false } }); assert.equal((await transfer(token)).status, 401);
@@ -144,6 +147,7 @@ test('warehouse transfers enforce membership and transaction races through HTTP'
   // assertions do not alter the established race fixture above.
   const replayCategory = await Category.create({ name: 'Replay category' }), replayUnit = await Unit.create({ name: 'Replay unit' });
   const replayItem = await RawMaterial.create({ materialCode: 'REPLAY', materialName: 'Replay material', category: replayCategory._id, unit: replayUnit._id });
+  await assign(replayItem);
   await InventoryBalance.create({ itemType: 'RawMaterial', item: replayItem._id, warehouse: a._id, quantity: 10 });
   const sameRequest = { itemType: 'RawMaterial', item: String(replayItem._id), sourceWarehouse: String(a._id), destinationWarehouse: String(b._id), quantity: 3, requestId: crypto.randomUUID() };
   const beforeReplayLedger = await InventoryTransaction.countDocuments(), beforeReplayReceipts = await InventoryMutationReceipt.countDocuments();
@@ -220,6 +224,7 @@ test('warehouse transfers enforce membership and transaction races through HTTP'
   // Different actors using the same UUID have independent receipts, while the
   // unique balance index prevents duplicate destination balances.
   const crossItem = await RawMaterial.create({ materialCode: 'CROSS', materialName: 'Cross actor material', category: replayCategory._id, unit: replayUnit._id });
+  await assign(crossItem);
   await InventoryBalance.create({ itemType: 'RawMaterial', item: crossItem._id, warehouse: a._id, quantity: 10 });
   const crossBody = { itemType: 'RawMaterial', item: String(crossItem._id), sourceWarehouse: String(a._id), destinationWarehouse: String(b._id), quantity: 1, requestId: crypto.randomUUID() };
   const cross = await Promise.all([transfer(refreshedManager, crossBody), transfer(tokens.admin, crossBody)]);

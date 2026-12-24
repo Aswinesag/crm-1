@@ -38,13 +38,14 @@ const ResetPassword = () => {
 
       <div className="bg-white w-md rounded-xl p-7 shadow-lg mx-3">
 
-        <h1 className="text-3xl font-bold text-orange-600 text-center">Create New Password</h1>
+        <h1 className="text-3xl font-bold text-orange-700 text-center">Create New Password</h1>
 
         <div className="mt-5 flex flex-col gap-3">
 
             <div className="flex flex-col gap-2">
-                <label className="text-gray-950 text-lg">Password</label>
+                <label htmlFor="reset-password" className="text-gray-950 text-lg">Password</label>
                 <input
+                  id="reset-password"
                   type="password"
                   value={password}
                   onChange={(e)=>setPassword(e.target.value)}
@@ -54,7 +55,7 @@ const ResetPassword = () => {
             </div>
 
             <button 
-              className={`bg-orange-600 text-white p-3 rounded-md mt-5 font-semibold text-lg ${loading ? "opacity-60 cursor-not-allowed" : "cursor-pointer"}`} 
+              className={`bg-orange-700 text-white p-3 rounded-md mt-5 font-semibold text-lg ${loading ? "cursor-not-allowed" : "cursor-pointer hover:bg-orange-800"}`}
               type='button'
               onClick={()=>!loading && handleResetPassword(password)}
             >

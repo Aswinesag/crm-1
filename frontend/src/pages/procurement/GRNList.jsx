@@ -38,7 +38,7 @@ const GRNList = () => {
     <div className="p-6">
 
       <div className="flex justify-between mb-6">
-        <h1 className="text-2xl font-bold">
+        <h1 className="crm-page-title">
           Goods Receipt Notes
         </h1>
 

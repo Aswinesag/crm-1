@@ -60,11 +60,15 @@ test('ticket list and update request role-appropriate user projection without br
 });
 
 test('product creation rejects missing, mismatched and malformed related IDs before writing', async (t) => {
-  let created = 0; let foundCategory = null; let subCategory = { category: other };
+  let created = 0; let foundCategory = null; let subCategory = { category: other }; const guards = [];
+  const session = { inTransaction: () => true, withTransaction: async (work) => work(), endSession: async () => {} };
+  t.mock.method(mongoose, 'startSession', async () => session);
+  t.mock.method(User, 'findOneAndUpdate', async (_filter, _update, options) => { assert.equal(options.session, session); return actor('admin'); });
+  for (const [model, name] of [[Category, 'category'], [SubCategory, 'subcategory'], [Unit, 'unit']]) t.mock.method(model, 'findOneAndUpdate', async (filter, _update, options) => { assert.equal(options.session, session); assert.equal(filter.status, 'Active'); guards.push(name); return { _id: id }; });
   t.mock.method(Category, 'findById', () => ({ lean: async () => foundCategory }));
   t.mock.method(Unit, 'findById', () => ({ lean: async () => ({ _id: id }) }));
   t.mock.method(SubCategory, 'findById', () => ({ lean: async () => subCategory }));
-  t.mock.method(Product, 'create', async () => { created++; return { _id: id }; });
+  t.mock.method(Product, 'create', async (_docs, options) => { assert.equal(options.session, session); created++; return [{ _id: id }]; });
   t.mock.method(Product, 'exists', async () => false);
   t.mock.method(Product, 'findById', () => { const q = { populate: () => q, lean: async () => ({ _id: id }) }; return q; });
   const base = { productCode: 'P', productName: 'Test', productType: 'Service', category: String(id), unit: String(id) };
@@ -76,8 +80,8 @@ test('product creation rejects missing, mismatched and malformed related IDs bef
   const mismatch = response(); await products.product.create({ body: { ...base, subCategory: String(id) } }, mismatch);
   assert.equal(mismatch.state.status, 400); assert.equal(created, 0);
   subCategory = { category: id };
-  const valid = response(); await products.product.create({ body: { ...base, subCategory: String(id) } }, valid);
-  assert.equal(valid.state.status, 201); assert.equal(created, 1);
+  const valid = response(); await products.product.create({ body: { ...base, subCategory: String(id) }, user: actor('admin'), auth: { sessionVersion: 0 } }, valid);
+  assert.equal(valid.state.status, 201); assert.equal(created, 1); assert.deepEqual(guards, ['category', 'subcategory', 'unit']);
 });
 
 test('inventory independently validates item and warehouse in the provided transaction session', async (t) => {
@@ -125,6 +129,7 @@ test('all hardened route variants retain their exact action gate and source-scop
     }
   }
   for (const path of ['/categories', '/subcategories', '/brands', '/units', '/hsn-codes']) {
+    assert.equal(settingsRoutes.stack.filter((entry) => entry.route?.path === path && entry.route.methods.post).length, 1, `${path} must not register a shadow create route`);
     for (const [method, suffix, action] of [['get', '', 'view'], ['post', '', 'create'], ['get', '/:id', 'view'], ['put', '/:id', 'edit'], ['delete', '/:id', 'delete']]) {
       check(settingsRoutes, method, path + suffix, 'product_categories', action, ['product_categories']);
     }
