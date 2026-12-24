@@ -4,6 +4,7 @@ const Category = require('../models/Category');
 const Unit = require('../models/Unit');
 const { models, stockIn, stockOut, audit } = require('./canonicalInventoryService');
 const { requireBalanceIndex, lockScopedResources } = require('./warehouseScopedTransfer');
+const { lockActiveAssignment } = require('./warehouseItemAssignmentService');
 
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const fields = new Set(['itemType', 'item', 'warehouse', 'quantity', 'physicalQuantity', 'reason', 'notes', 'requestId']);
@@ -17,6 +18,9 @@ const scopedMutation = async (operation, body, actor, sessionVersion) => {
   const request = JSON.stringify({ operation, ...input }); const id = `${String(actor._id).toLowerCase()}:${body.requestId.toLowerCase()}`;
   const authorizeTransaction = async (session) => {
     const item = await lockScopedResources({ actor, sessionVersion, warehouses: [input.warehouse], itemType: input.itemType, itemId: input.item }, session);
+    // The approved relationship defines which items a warehouse may manage;
+    // historical balances alone are not converted into assignments.
+    await lockActiveAssignment(input, session);
     // Validate the persisted scalar relationships, not client-supplied unit
     // or category claims. Writes conflict with concurrent master changes.
     const valid = await models[input.itemType].exists({ _id: item._id, $expr: { $and: [{ $eq: [{ $type: '$category' }, 'objectId'] }, { $eq: [{ $type: '$unit' }, 'objectId'] }] } }).session(session);
@@ -33,6 +37,6 @@ const scopedMutation = async (operation, body, actor, sessionVersion) => {
   };
   const recordResult = async (session, result) => Receipt.create([{ _id: id, request, result: JSON.parse(JSON.stringify(result)) }], { session });
   const service = { stockIn, stockOut, audit }[operation];
-  return service(input, actor._id, { authorizeTransaction, findReplay, recordResult, strictIdentity: true });
+  return service(input, actor._id, { authorizeTransaction, findReplay, recordResult, strictIdentity: true, allowInitialBalance: operation === 'stockIn' });
 };
 module.exports = { scopedMutation };

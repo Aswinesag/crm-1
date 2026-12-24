@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const Invoice = require("../models/Invoice");
 const Payment = require("../models/Payment");
+const { assertHardDeleteSafe } = require('../services/referenceProtectionService');
 const { calculateInvoiceTotals } = require("../utils/invoiceCalculations");
 
 const MAX_PAGE_SIZE = 100;
@@ -165,12 +166,11 @@ const deleteInvoice = async (req, res) => {
     }
     if (invoice.paymentReservation) return res.status(409).json({ success: false, message: "Invoice has a payment reservation and cannot be deleted" });
     if (await Payment.exists({ $or: [{ invoice: invoice._id }, { invoiceNumber: invoice.invoiceNumber }] })) {
-      return res.status(409).json({ success: false, message: "Invoice has a payment attempt and cannot be deleted" });
+      return res.status(409).json({ success: false, code: 'ENTITY_REFERENCED', message: "Invoice has a payment attempt and cannot be deleted" });
     }
-    const deleted = await Invoice.deleteOne({ _id: invoice._id, __v: invoice.__v, paymentReservation: null, paymentStatus: "Unpaid", amountPaid: 0 });
-    if (deleted.deletedCount !== 1) return res.status(409).json({ success: false, message: "Invoice changed during deletion" });
-    return res.json({ success: true, message: "Invoice deleted" });
+    await assertHardDeleteSafe('invoice', req.params.id);
   } catch (error) {
+    if (error?.publicCode) return res.status(error.statusCode).json({ success: false, code: error.publicCode, message: error.message });
     console.error("Invoice deletion failed", { invoiceId: req.params.id, message: error.message });
     return res.status(500).json({ success: false, message: "Unable to delete invoice" });
   }

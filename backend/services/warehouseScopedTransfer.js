@@ -56,7 +56,22 @@ const scopedTransfer = async (body, actor, sessionVersion, { companyWide = false
   const material = { operation: 'transfer', itemType: body.itemType, item: body.item, sourceWarehouse: body.sourceWarehouse, destinationWarehouse: body.destinationWarehouse, quantity: body.quantity, reason: body.reason ?? null, notes: body.notes ?? null, referenceType: body.referenceType ?? null, referenceId: body.referenceId ?? null };
   const request = `sha256:${crypto.createHash('sha256').update(JSON.stringify(material)).digest('hex')}`;
   const id = `${String(actor._id).toLowerCase()}:transfer:${body.requestId.toLowerCase()}`;
-  const authorizeTransaction = (session) => companyWide ? lockCurrentActor(actor, sessionVersion, session) : lockScopedResources({ actor, sessionVersion, warehouses: [input.sourceWarehouse, input.destinationWarehouse], itemType: input.itemType, itemId: input.item }, session);
+  const authorizeTransaction = async (session) => {
+    const warehouseIds = [input.sourceWarehouse, input.destinationWarehouse].sort();
+    if (companyWide) {
+      await lockCurrentActor(actor, sessionVersion, session);
+      for (const id of warehouseIds) {
+        if (!await Warehouse.findOneAndUpdate({ _id: id, status: 'Active' }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false })) throw error(404, 'Warehouse not available');
+      }
+      if (!await models[input.itemType].findOneAndUpdate({ _id: input.item, status: 'Active' }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false })) throw error(404, 'Inventory item not available');
+      return;
+    }
+    await lockScopedResources({ actor, sessionVersion, warehouses: warehouseIds, itemType: input.itemType, itemId: input.item }, session);
+    // Deferred import avoids the service cycle: assignment management reuses
+    // the actor guard exported by this module. Acquire in deterministic order.
+    const { lockActiveAssignment } = require('./warehouseItemAssignmentService');
+    for (const warehouse of warehouseIds) await lockActiveAssignment({ warehouse, itemType: input.itemType, item: input.item }, session);
+  };
   const findReplay = async (session) => {
     const existing = await Receipt.findById(id).session(session).lean();
     if (!existing) return null;
@@ -66,4 +81,4 @@ const scopedTransfer = async (body, actor, sessionVersion, { companyWide = false
   const recordResult = async (session, result) => Receipt.create([{ _id: id, request, result: JSON.parse(JSON.stringify(result)) }], { session });
   return transfer(input, actor._id, { authorizeTransaction, findReplay, recordResult, strictIdentity: !companyWide });
 };
-module.exports = { scopedTransfer, requireBalanceIndex, lockScopedResources };
+module.exports = { scopedTransfer, requireBalanceIndex, lockScopedResources, lockCurrentActor };

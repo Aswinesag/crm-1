@@ -35,7 +35,7 @@ const isPersonalEndpointAvailable = (baseUrl, path, method) => {
   if (base === '/api/auth') return (verb === 'GET' && ['/me', '/permissions', '/permissions/matrix', '/logout'].includes(target)) || (verb === 'POST' && target === '/logout');
   if (base === '/api/users') return (verb === 'GET' && ['/', '/self-or-subordinates'].includes(target)) || (verb === 'PUT' && target === '/me') || (verb === 'DELETE' && target === '/me/avatar');
   if (base === '/api/warehouses') return verb === 'GET' && (target === '/' || new RegExp(`^/${id}$`).test(target));
-  if (base === '/api/inventory') return (verb === 'GET' && (['/', '/transactions', '/reorder-alerts', '/audits'].includes(target) || new RegExp(`^/transactions/${id}$`).test(target) || new RegExp(`^/(?:warehouse|product|rawmaterial|component)/${id}$`).test(target))) || (verb === 'POST' && ['/transfer', '/stock-in', '/stock-out', '/audit'].includes(target));
+  if (base === '/api/inventory') return (verb === 'GET' && (['/', '/transactions', '/reorder-alerts', '/audits', '/assignment-options'].includes(target) || new RegExp(`^/transactions/${id}$`).test(target) || new RegExp(`^/(?:warehouse|product|rawmaterial|component)/${id}$`).test(target))) || (verb === 'POST' && ['/transfer', '/stock-in', '/stock-out', '/audit'].includes(target));
   if (base === '/api/erp-dashboard') return verb === 'GET' && target === '/warehouse-summary';
   if (base === '/api/dashboard') return verb === 'GET' && ['/summary', '/recent-transactions', '/stock-overview', '/monthly-report', '/top-materials', '/low-stock-list'].includes(target);
   if (base === '/api/purchase-requisitions') return verb === 'GET' && (target === '/' || new RegExp(`^/${id}$`).test(target));

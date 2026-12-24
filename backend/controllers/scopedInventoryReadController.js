@@ -4,6 +4,7 @@ const Warehouse = require('../models/Warehouse');
 const InventoryBalance = require('../models/InventoryBalance');
 const InventoryTransaction = require('../models/InventoryTransaction');
 const InventoryAudit = require('../models/InventoryAudit');
+const Assignment = require('../models/WarehouseItemAssignment');
 const { models } = require('../services/canonicalInventoryService');
 
 const scalar = (field, type) => ({ $eq: [{ $type: `$${field}` }, type] });
@@ -43,20 +44,52 @@ const respondError = (res, error) => res.status(error.statusCode || 503).json({ 
 
 const balanceMatch = (warehouses) => ({ warehouse: { $in: warehouses.map((row) => row._id) }, $expr: { $and: [scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string'), { $isNumber: '$quantity' }] } });
 const warehouseLookup = () => [{ $lookup: { from: Warehouse.collection.name, localField: 'warehouse', foreignField: '_id', pipeline: [{ $project: { warehouseCode: 1, warehouseName: 1, location: 1 } }], as: 'warehouseDoc' } }, { $unwind: '$warehouseDoc' }];
+// Start with explicit assignments, not historical balances. Limit the lookup to
+// two rows so an ambiguous balance is never interpreted as a single quantity.
+const assignedStock = (warehouses, itemType, item) => {
+  const str = (field) => ({ $convert: { input: `$${field}`, to: 'string', onError: '', onNull: '' } });
+  const match = { warehouse: { $in: warehouses.map((row) => row._id) }, status: 'Active', itemType: itemType || { $in: Object.keys(models) }, $expr: { $and: [scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string'), scalar('status', 'string'), { $eq: ['$_id', { $concat: [str('warehouse'), ':', str('itemType'), ':', str('item')] }] }] } };
+  if (item) match.item = item;
+  return [
+    { $match: match },
+    { $lookup: { from: Warehouse.collection.name, localField: 'warehouse', foreignField: '_id', pipeline: [{ $match: { status: 'Active' } }, { $project: { warehouseCode: 1, warehouseName: 1, location: 1 } }], as: 'warehouseDoc' } },
+    { $unwind: '$warehouseDoc' },
+    { $lookup: { from: InventoryBalance.collection.name, let: { warehouseId: '$warehouse', itemId: '$item', kind: '$itemType' }, pipeline: [{ $match: { $expr: { $and: [{ $eq: ['$warehouse', '$$warehouseId'] }, { $eq: ['$item', '$$itemId'] }, { $eq: ['$itemType', '$$kind'] }, scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string')] } } }, { $limit: 2 }, { $project: { quantity: 1, createdAt: 1, updatedAt: 1 } }], as: 'balances' } },
+    { $match: { $expr: { $or: [{ $eq: [{ $size: '$balances' }, 0] }, { $and: [{ $eq: [{ $size: '$balances' }, 1] }, { $isNumber: { $arrayElemAt: ['$balances.quantity', 0] } }] }] } } },
+    { $set: { quantity: { $ifNull: [{ $arrayElemAt: ['$balances.quantity', 0] }, 0] }, updatedAt: { $ifNull: [{ $arrayElemAt: ['$balances.updatedAt', 0] }, '$updatedAt'] } } },
+    ...itemLookup(), { $match: { 'itemDoc.status': 'Active' } },
+  ];
+};
+// Inventory-only item choices: an assignment is not a Product Master grant.
+// Scope is resolved before the aggregate, and missing or foreign warehouses
+// are indistinguishable. No user, supplier or commercial fields are returned.
+const assignmentChoices = async (req, res) => {
+  try {
+    if (Object.keys(req.query).some((key) => !['warehouse', 'itemType', 'page', 'limit'].includes(key))) throw fail(400, 'Invalid inventory filter');
+    const { page, limit } = queryValues(req.query, []);
+    if (!validId(req.query.warehouse) || !Object.hasOwn(models, req.query.itemType || '')) throw fail(400, 'Invalid inventory filter');
+    const warehouses = await warehouseScope(req.user, req.query.warehouse);
+    if (!warehouses.length || !await Warehouse.exists({ _id: warehouses[0]._id, status: 'Active' })) return res.status(404).json({ success: false, message: 'Warehouse not available' });
+    const str = (field) => ({ $convert: { input: `$${field}`, to: 'string', onError: '', onNull: '' } });
+    const match = { warehouse: warehouses[0]._id, itemType: req.query.itemType, status: 'Active', $expr: { $and: [scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string'), scalar('status', 'string'), { $eq: ['$_id', { $concat: [str('warehouse'), ':', str('itemType'), ':', str('item')] }] }] } };
+    const [result] = await Assignment.aggregate([{ $match: match }, ...itemLookup(), { $match: { 'itemDoc.status': 'Active' } }, { $project: { _id: 0, itemType: 1, item: safeItem } }, { $sort: { 'item._id': 1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }]);
+    const totalRecords = result?.total?.[0]?.count || 0;
+    return res.json({ success: true, data: result?.data || [], totalRecords, currentPage: page, totalPages: Math.max(1, Math.ceil(totalRecords / limit)) });
+  } catch (error) { return respondError(res, error); }
+};
 const overview = async (req, res) => {
   try {
     const { page, limit } = queryValues(req.query, ['stockStatus']);
     if (req.query.stockStatus && !['In Stock', 'Low Stock', 'Out of Stock'].includes(req.query.stockStatus)) throw fail(400, 'Invalid inventory filter');
     const warehouses = await warehouseScope(req.user, req.query.warehouse);
-    const match = balanceMatch(warehouses); if (req.query.itemType) match.itemType = req.query.itemType;
     const search = text(req.query.search);
-    const pipeline = [{ $match: match }, ...itemLookup(), ...warehouseLookup(),
+    const pipeline = [...assignedStock(warehouses, req.query.itemType),
       ...(search ? [{ $match: { $or: [...['productCode', 'productName', 'materialCode', 'materialName', 'componentCode', 'componentName'].map((field) => ({ [`itemDoc.${field}`]: { $regex: escape(search), $options: 'i' } })), { 'warehouseDoc.warehouseName': { $regex: escape(search), $options: 'i' } }] } }] : []),
       { $set: { reorderLevel: { $ifNull: ['$itemDoc.reorderLevel', 0] }, stockStatus: { $cond: [{ $lte: ['$quantity', 0] }, 'Out of Stock', { $cond: [{ $lte: ['$quantity', { $ifNull: ['$itemDoc.reorderLevel', 0] }] }, 'Low Stock', 'In Stock'] }] } } },
       ...(req.query.stockStatus ? [{ $match: { stockStatus: req.query.stockStatus } }] : []),
       { $project: { itemType: 1, item: safeItem, warehouse: '$warehouseDoc', quantity: 1, reorderLevel: 1, stockStatus: 1, createdAt: 1, updatedAt: 1 } },
       { $sort: { updatedAt: -1, _id: -1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }];
-    const [result] = await InventoryBalance.aggregate(pipeline); const totalRecords = result?.total?.[0]?.count || 0;
+    const [result] = await Assignment.aggregate(pipeline); const totalRecords = result?.total?.[0]?.count || 0;
     return res.json({ success: true, data: result?.data || [], totalRecords, currentPage: page, totalPages: Math.max(1, Math.ceil(totalRecords / limit)) });
   } catch (error) { return respondError(res, error); }
 };
@@ -93,16 +126,14 @@ const reorder = async (req, res) => {
     const { page, limit } = queryValues(req.query, ['stockStatus']);
     if (req.query.stockStatus && !['Low Stock', 'Out of Stock'].includes(req.query.stockStatus)) throw fail(400, 'Invalid inventory filter');
     const warehouses = await warehouseScope(req.user, req.query.warehouse);
-    const match = { warehouse: { $in: warehouses.map((row) => row._id) }, $expr: { $and: [scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string'), { $isNumber: '$quantity' }] } };
-    if (req.query.itemType) match.itemType = req.query.itemType;
-    const pipeline = [{ $match: match }, { $group: { _id: { itemType: '$itemType', item: '$item' }, quantity: { $sum: '$quantity' } } },
+    const pipeline = [...assignedStock(warehouses, req.query.itemType), { $group: { _id: { itemType: '$itemType', item: '$item' }, quantity: { $sum: '$quantity' } } },
       { $set: { itemType: '$_id.itemType', item: '$_id.item' } }, ...itemLookup(),
       { $match: { 'itemDoc.status': 'Active', $expr: { $lte: ['$quantity', { $ifNull: ['$itemDoc.reorderLevel', 0] }] } } }, ...searchMatch(req.query.search),
       { $set: { reorderLevel: { $ifNull: ['$itemDoc.reorderLevel', 0] }, stockStatus: { $cond: [{ $lte: ['$quantity', 0] }, 'Out of Stock', 'Low Stock'] } } },
       ...(req.query.stockStatus ? [{ $match: { stockStatus: req.query.stockStatus } }] : []),
       { $project: { _id: 0, itemType: 1, item: safeItem, quantity: 1, reorderLevel: 1, stockStatus: 1, suggestedQuantity: { $max: [0, { $subtract: ['$reorderLevel', '$quantity'] }] } } },
       { $sort: { itemType: 1, 'item._id': 1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }];
-    const [result] = await InventoryBalance.aggregate(pipeline); const totalRecords = result?.total?.[0]?.count || 0;
+    const [result] = await Assignment.aggregate(pipeline); const totalRecords = result?.total?.[0]?.count || 0;
     const warehouse = req.query.warehouse ? warehouses[0] || null : null;
     return res.json({ success: true, data: (result?.data || []).map((row) => ({ ...row, warehouse })), totalRecords, currentPage: page, totalPages: Math.max(1, Math.ceil(totalRecords / limit)) });
   } catch (error) { return respondError(res, error); }
@@ -128,9 +159,7 @@ const details = async (req, res) => {
     if (byWarehouse ? !validId(req.params.warehouseId) : (!Object.hasOwn(models, req.params.itemType) || !validId(req.params.itemId))) throw fail(400, 'Invalid inventory request');
     const warehouses = await warehouseScope(req.user, byWarehouse ? req.params.warehouseId : undefined);
     if (byWarehouse && !warehouses.length) return res.status(404).json({ success: false, message: 'Inventory not found' });
-    const filter = { warehouse: { $in: warehouses.map((row) => row._id) }, $expr: { $and: [scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string')] } };
-    if (!byWarehouse) { filter.itemType = req.params.itemType; filter.item = oid(req.params.itemId); }
-    const [result] = await InventoryBalance.aggregate([{ $match: filter }, ...itemLookup(), ...warehouseLookup(), { $project: { itemType: 1, item: safeItem, warehouse: '$warehouseDoc', quantity: 1, createdAt: 1, updatedAt: 1 } }, { $sort: { _id: 1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }]);
+    const [result] = await Assignment.aggregate([...assignedStock(warehouses, byWarehouse ? undefined : req.params.itemType, byWarehouse ? undefined : oid(req.params.itemId)), { $project: { itemType: 1, item: safeItem, warehouse: '$warehouseDoc', quantity: 1, createdAt: 1, updatedAt: 1 } }, { $sort: { _id: 1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }]);
     const totalRecords = result?.total?.[0]?.count || 0;
     if (!byWarehouse && !totalRecords) return res.status(404).json({ success: false, message: 'Inventory not found' });
     return res.json({ success: true, data: result?.data || [], totalRecords, currentPage: page, totalPages: Math.max(1, Math.ceil(totalRecords / limit)) });
@@ -141,10 +170,8 @@ const warehouseSummary = async (req, res) => {
   try {
     if (Object.keys(req.query).length) throw fail(400, 'Invalid inventory filter');
     const warehouses = await warehouseScope(req.user);
-    const data = await InventoryBalance.aggregate([
-      { $match: { warehouse: { $in: warehouses.map((row) => row._id) }, $expr: { $and: [scalar('warehouse', 'objectId'), scalar('item', 'objectId'), scalar('itemType', 'string'), { $isNumber: '$quantity' }] } } },
-      { $match: { itemType: { $in: Object.keys(models) } } },
-      ...itemLookup(),
+    const data = await Assignment.aggregate([
+      ...assignedStock(warehouses),
       { $group: { _id: '$warehouse', distinctItems: { $addToSet: { itemType: '$itemType', item: '$item' } }, totalQuantity: { $sum: '$quantity' } } },
       { $lookup: { from: Warehouse.collection.name, localField: '_id', foreignField: '_id', pipeline: [{ $project: { warehouseCode: 1, warehouseName: 1 } }], as: 'warehouse' } },
       { $unwind: '$warehouse' },
@@ -187,15 +214,14 @@ const topMaterials = async (req, res) => {
   } catch (error) { return respondError(res, error); }
 };
 const groupedStock = (warehouses) => [
-  { $match: balanceMatch(warehouses) },
-  { $match: { itemType: { $in: Object.keys(models) } } },
+  ...assignedStock(warehouses),
   { $group: { _id: { itemType: '$itemType', item: '$item' }, quantity: { $sum: '$quantity' } } },
   { $set: { itemType: '$_id.itemType', item: '$_id.item' } }, ...itemLookup(),
   { $match: { 'itemDoc.status': 'Active' } },
   { $set: { reorderLevel: { $ifNull: ['$itemDoc.reorderLevel', 0] } } },
 ];
 const stockMetrics = async (warehouses) => {
-  const [row] = await InventoryBalance.aggregate([...groupedStock(warehouses), { $group: { _id: null, totalItems: { $sum: 1 }, totalQuantity: { $sum: '$quantity' }, outOfStock: { $sum: { $cond: [{ $lte: ['$quantity', 0] }, 1, 0] } }, lowStock: { $sum: { $cond: [{ $and: [{ $gt: ['$quantity', 0] }, { $lte: ['$quantity', '$reorderLevel'] }] }, 1, 0] } } } }]);
+  const [row] = await Assignment.aggregate([...groupedStock(warehouses), { $group: { _id: null, totalItems: { $sum: 1 }, totalQuantity: { $sum: '$quantity' }, outOfStock: { $sum: { $cond: [{ $lte: ['$quantity', 0] }, 1, 0] } }, lowStock: { $sum: { $cond: [{ $and: [{ $gt: ['$quantity', 0] }, { $lte: ['$quantity', '$reorderLevel'] }] }, 1, 0] } } } }]);
   const totals = row || { totalItems: 0, totalQuantity: 0, outOfStock: 0, lowStock: 0 };
   return { ...totals, inStock: totals.totalItems - totals.outOfStock - totals.lowStock };
 };
@@ -215,7 +241,7 @@ const lowStockList = async (req, res) => {
   try {
     if (Object.keys(req.query).some((key) => !['page', 'limit'].includes(key))) throw fail(400, 'Invalid inventory filter');
     const { page, limit } = queryValues(req.query, []); const warehouses = await warehouseScope(req.user);
-    const [result] = await InventoryBalance.aggregate([...groupedStock(warehouses), { $match: { $expr: { $and: [{ $gt: ['$quantity', 0] }, { $lte: ['$quantity', '$reorderLevel'] }] } } }, { $project: { _id: '$itemDoc._id', itemType: 1, itemName: { $ifNull: ['$itemDoc.productName', { $ifNull: ['$itemDoc.materialName', '$itemDoc.componentName'] }] }, currentStock: '$quantity', reorderLevel: 1 } }, { $sort: { itemType: 1, _id: 1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }]);
+    const [result] = await Assignment.aggregate([...groupedStock(warehouses), { $match: { $expr: { $and: [{ $gt: ['$quantity', 0] }, { $lte: ['$quantity', '$reorderLevel'] }] } } }, { $project: { _id: '$itemDoc._id', itemType: 1, itemName: { $ifNull: ['$itemDoc.productName', { $ifNull: ['$itemDoc.materialName', '$itemDoc.componentName'] }] }, currentStock: '$quantity', reorderLevel: 1 } }, { $sort: { itemType: 1, _id: 1 } }, { $facet: { data: [{ $skip: (page - 1) * limit }, { $limit: limit }], total: [{ $count: 'count' }] } }]);
     const totalRecords = result?.total?.[0]?.count || 0; return res.json({ success: true, data: result?.data || [], totalRecords, currentPage: page, totalPages: Math.max(1, Math.ceil(totalRecords / limit)) });
   } catch (error) { return respondError(res, error); }
 };
@@ -227,4 +253,4 @@ const recentTransactions = async (req, res) => {
     return res.json({ success: true, data });
   } catch (error) { return respondError(res, error); }
 };
-module.exports = { overview, transactions, reorder, audits, details, warehouseSummary, monthlyReport, topMaterials, stockOverview, dashboardSummary, lowStockList, recentTransactions };
+module.exports = { overview, transactions, reorder, audits, details, warehouseSummary, monthlyReport, topMaterials, stockOverview, dashboardSummary, lowStockList, recentTransactions, assignmentChoices };

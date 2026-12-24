@@ -28,7 +28,12 @@ const stockIn = async (input, userId, options = {}) => {
     await validateIdentity({ ...input, session });
     const identity = options.strictIdentity ? { $expr: { $and: [{ $eq: [{ $type: '$item' }, 'objectId'] }, { $eq: [{ $type: '$warehouse' }, 'objectId'] }, { $eq: [{ $type: '$itemType' }, 'string'] }] } } : {};
     const before = await InventoryBalance.findOneAndUpdate({ itemType: input.itemType, item: input.item, warehouse: input.warehouse, ...identity }, options.strictIdentity ? { $inc: { quantity } } : { $inc: { quantity }, $setOnInsert: { itemType: input.itemType, item: input.item, warehouse: input.warehouse } }, { upsert: !options.strictIdentity, new: false, session });
-    if (options.strictIdentity && !before) throw Object.assign(new Error('Inventory item not available'), { statusCode: 404 });
+    if (options.strictIdentity && !before) {
+      if (!options.allowInitialBalance) throw Object.assign(new Error('Inventory item not available'), { statusCode: 404 });
+      // The caller must have locked an explicit active assignment and checked
+      // the unique balance index before entering this transaction.
+      await InventoryBalance.create([{ itemType: input.itemType, item: input.item, warehouse: input.warehouse, quantity }], { session });
+    }
     const beforeQuantity = before?.quantity || 0, afterQuantity = beforeQuantity + quantity;
     const [transaction] = await InventoryTransaction.create([ledger({ ...input, quantity, movementType: 'StockIn', beforeQuantity, afterQuantity, userId })], { session });
     result = { balance: await InventoryBalance.findOne({ itemType: input.itemType, item: input.item, warehouse: input.warehouse, ...identity }).session(session), transaction };

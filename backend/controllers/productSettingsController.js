@@ -5,6 +5,7 @@ const Brand = require("../models/Brand");
 const Unit = require("../models/Unit");
 const HsnCode = require("../models/HsnCode");
 const Warehouse = require("../models/Warehouse");
+const { assertHardDeleteSafe, deleteUnreferencedBrand } = require('../services/referenceProtectionService');
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const text = (value, max) => String(value ?? "").trim().slice(0, max);
@@ -60,6 +61,8 @@ const configs = {
 };
 
 const errorResponse = (res, error) => {
+  if (error?.publicCode) return res.status(error.statusCode).json({ success: false, code: error.publicCode, message: error.message });
+  if (error?.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
   if (error?.code === 11000) return res.status(409).json({ success: false, message: "A matching record already exists" });
   if (error?.name === "ValidationError" || error?.name === "CastError") return res.status(400).json({ success: false, message: error.message });
   console.error("Product settings error:", error);
@@ -121,10 +124,8 @@ const handlers = (key) => {
     remove: async (req, res) => {
       try {
         if (!validId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid record ID" });
-        const conflict = config.beforeDelete ? await config.beforeDelete(req.params.id) : null;
-        if (conflict) return res.status(409).json({ success: false, message: conflict });
-        const removed = await Model.findByIdAndDelete(req.params.id);
-        return removed ? res.json({ success: true, message: "Record deleted" }) : res.status(404).json({ success: false, message: "Record not found" });
+        if (key === 'brand') { await deleteUnreferencedBrand(req.params.id, req.user, req.auth?.sessionVersion); return res.json({ success: true, message: 'Record deleted' }); }
+        await assertHardDeleteSafe(key, req.params.id);
       } catch (error) { return errorResponse(res, error); }
     },
   };
