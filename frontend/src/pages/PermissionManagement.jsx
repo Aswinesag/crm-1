@@ -44,8 +44,8 @@ export default function PermissionManagement() {
   if (status === 'denied') return <p role="alert">Access denied.</p>;
   if (status !== 'ready') return <div role="alert">Permission matrix is unavailable. <button type="button" onClick={() => loaderRef.current?.load()} className="underline">Retry</button></div>;
   return <section className="space-y-4">
-    <h1 className="text-2xl font-semibold">Role permissions</h1>
-    <p className="text-gray-600">Effective permissions. An asterisk marks a workbook override; version {matrix.configurationVersion}.</p>
+    <h1 className="crm-page-title">Role permissions</h1>
+    <p className="crm-helper">Effective permissions. An asterisk marks a workbook override; version {matrix.configurationVersion}.</p>
     <div className="flex flex-wrap gap-3">
       <label>Role <select className="border rounded p-2" value={roleKey} onChange={(event) => { if (Object.keys(pending).length && !window.confirm('Discard unsaved changes?')) return; setPending({}); setRoleKey(event.target.value); }}>{matrix.roles.map((role) => <option value={role.key} key={role.key}>{role.displayName}</option>)}</select></label>
       <label>Module <input className="border rounded p-2" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search modules" /></label>

@@ -1,0 +1,82 @@
+/* Shared CRM primitives. Existing layouts can opt in without changing markup
+   or relying on a third-party component framework. */
+@layer components {
+  :root {
+    --crm-primary: #9a3412;
+    --crm-primary-hover: #7c2d12;
+    --crm-border: #cbd5e1;
+    --crm-text: #1f2937;
+    --crm-muted: #475569;
+    --crm-surface: #fff;
+    --crm-focus: #9a3412;
+  }
+
+  .crm-page-title { font-size: 1.5rem; line-height: 2rem; font-weight: 700; color: var(--crm-text); }
+  .crm-section-title { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; color: var(--crm-text); }
+  .crm-card-title { font-size: 1rem; line-height: 1.5rem; font-weight: 600; color: var(--crm-text); }
+  .crm-label, .label-text { font-size: .875rem; line-height: 1.25rem; font-weight: 500; color: #374151; }
+  .crm-helper { font-size: .75rem; line-height: 1rem; color: var(--crm-muted); }
+  .crm-card { border: 1px solid #e5e7eb; border-radius: .75rem; background: var(--crm-surface); padding: 1.25rem; box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+
+  .btn { display: inline-flex; min-height: 2.5rem; align-items: center; justify-content: center; gap: .5rem; border: 1px solid var(--crm-border); border-radius: .5rem; padding: .5rem 1rem; background: white; color: var(--crm-text); font-size: .875rem; line-height: 1.25rem; font-weight: 600; text-decoration: none; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+  .btn:hover:not(:disabled) { background: #f3f4f6; }
+  .btn-primary { border-color: var(--crm-primary); background: var(--crm-primary); color: white; }
+  .btn-primary:hover:not(:disabled) { border-color: var(--crm-primary-hover); background: var(--crm-primary-hover); }
+  .btn-secondary { border-color: #334155; background: #334155; color: white; }
+  .btn-secondary:hover:not(:disabled) { background: #1e293b; }
+  .btn-success { border-color: #166534; background: #166534; color: white; }
+  .btn-success:hover:not(:disabled) { background: #14532d; }
+  .btn-error { border-color: #b91c1c; background: #b91c1c; color: white; }
+  .btn-error:hover:not(:disabled) { background: #991b1b; }
+  .btn-warning { border-color: #a16207; background: #fef3c7; color: #713f12; }
+  .btn-warning:hover:not(:disabled) { background: #fde68a; }
+  .btn-outline { background: white; color: var(--crm-text); }
+  .btn-error.btn-outline { color: #991b1b; }
+  .btn-outline:hover:not(:disabled) { background: #f3f4f6; }
+  .btn-sm { min-height: 2.25rem; padding: .375rem .75rem; }
+  .btn-xs { min-height: 2rem; padding: .25rem .5rem; font-size: .75rem; }
+  .btn:disabled, .btn[aria-disabled='true'] { cursor: not-allowed; opacity: .55; }
+
+  .input, .select, .textarea { min-width: 0; min-height: 2.5rem; border: 1px solid var(--crm-border); border-radius: .5rem; background: white; padding: .5rem .75rem; color: var(--crm-text); font-size: .875rem; line-height: 1.25rem; }
+  .input-bordered, .select-bordered, .textarea-bordered { border-color: var(--crm-border); }
+  .input-sm { min-height: 2rem; padding: .25rem .5rem; }
+  .input:disabled, .select:disabled, .textarea:disabled { background: #f3f4f6; color: #4b5563; cursor: not-allowed; }
+  .input[aria-invalid='true'], .select[aria-invalid='true'], .textarea[aria-invalid='true'] { border-color: #b91c1c; }
+  .checkbox, .radio { width: 1rem; height: 1rem; accent-color: var(--crm-primary); cursor: pointer; }
+  .checkbox-sm { width: .875rem; height: .875rem; }
+  .checkbox:disabled, .radio:disabled { cursor: not-allowed; opacity: .55; }
+  .form-control { display: flex; min-width: 0; flex-direction: column; }
+
+  .badge { display: inline-flex; align-items: center; border: 1px solid transparent; border-radius: 9999px; padding: .2rem .6rem; background: #f3f4f6; color: #374151; font-size: .75rem; line-height: 1rem; font-weight: 600; }
+  .badge-lg { padding: .375rem .75rem; font-size: .875rem; }
+  .badge-success { background: #dcfce7; color: #166534; }
+  .badge-warning { background: #fef3c7; color: #92400e; }
+  .badge-error { background: #fee2e2; color: #991b1b; }
+  .badge-info { background: #dbeafe; color: #1e40af; }
+
+  table.table { width: 100%; border-collapse: collapse; color: var(--crm-text); font-size: .875rem; line-height: 1.25rem; text-align: left; }
+  table.table th, table.table td { padding: .75rem 1rem; border-bottom: 1px solid #e5e7eb; vertical-align: middle; }
+  table.table thead { background: #f9fafb; color: #374151; }
+  table.table th { font-size: .75rem; font-weight: 600; }
+  table.table-zebra tbody tr:nth-child(even) { background: #f9fafb; }
+  table.table tbody tr:hover { background: #fff7ed; }
+  .bg-base-100 { background: var(--crm-surface); }
+  .border-base-300 { border-color: #d1d5db; }
+  .stat { padding: 1.25rem; }
+  .stat-title { color: var(--crm-muted); font-size: .875rem; }
+  .stat-value { color: var(--crm-text); font-weight: 700; }
+  .alert { border: 1px solid #cbd5e1; border-radius: .5rem; padding: .75rem 1rem; background: #f8fafc; color: #334155; }
+  .alert-warning { border-color: #f59e0b; background: #fffbeb; color: #78350f; }
+  .alert-error { border-color: #ef4444; background: #fef2f2; color: #991b1b; }
+  .text-error { color: #b91c1c; }
+  .link { text-decoration: underline; text-underline-offset: 2px; }
+  .link-primary { color: var(--crm-primary); }
+  .link-primary:hover { color: var(--crm-primary-hover); }
+}
+
+/* Utility classes in older screens suppress native outlines. Restore an
+   obvious keyboard-only indicator without moving controls or changing hover. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #9a3412 !important;
+  outline-offset: 2px;
+}

@@ -8,6 +8,7 @@ const Brand = require("../models/Brand");
 const Unit = require("../models/Unit");
 const HsnCode = require("../models/HsnCode");
 const { lockCurrentActor } = require('../services/warehouseScopedTransfer');
+const { lockCatalogueReferences } = require('../services/referenceProtectionService');
 
 const text = (value, max) => String(value ?? "").trim().slice(0, max);
 const optionalId = (value) => value == null || value === "" ? null
@@ -52,40 +53,48 @@ const validate = async (key, data) => {
 };
 
 const errorResponse = (res, error) => {
+  if (error?.publicCode) return res.status(error.statusCode).json({ success: false, code: error.publicCode, message: error.message });
   if (error?.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
-  if ([20, 251].includes(error?.code) || ['MongooseServerSelectionError', 'MongoServerSelectionError', 'MongoNetworkError'].includes(error?.name)) return res.status(503).json({ success: false, message: 'Product reference integrity requires transaction support' });
+  if ([20, 251].includes(error?.code) || ['MongooseServerSelectionError', 'MongoServerSelectionError', 'MongoNetworkError', 'MongoNotConnectedError'].includes(error?.name) || (error?.name === 'MongooseError' && /buffering timed out/i.test(error.message))) return res.status(503).json({ success: false, code: 'REFERENCE_INTEGRITY_UNAVAILABLE', message: 'Product reference integrity requires transaction support' });
   if (error?.code === 11000) return res.status(409).json({ success: false, message: "Code already exists" });
   if (["ValidationError", "CastError"].includes(error?.name)) return res.status(400).json({ success: false, message: error.message });
   console.error("Product Master error:", error);
   return res.status(500).json({ success: false, message: "Unable to process Product Master record" });
 };
 
-// Serializes a product acquiring a brand with brand deactivation/deletion.
-// A status or reference change after an earlier validation is rechecked
-// inside the same transaction that writes the product.
-const withBrandGuard = async (req, brandId, write) => {
+// Recheck and guard all catalogue references in the product-write transaction.
+const withCatalogueGuard = async (req, data, write) => {
   const session = await mongoose.startSession(); let result;
   try {
     await session.withTransaction(async () => {
       await lockCurrentActor(req.user, req.auth?.sessionVersion, session);
-      const brand = await Brand.findOneAndUpdate({ _id: brandId, status: 'Active' }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
-      if (!brand) throw Object.assign(new Error('Brand is not available'), { statusCode: 404 });
+      await lockCatalogueReferences(data, session);
       result = await write(session);
     });
     return result;
   } finally { await session.endSession(); }
 };
 
+const activateWithCatalogueGuard = async (req, Model) => {
+  const current = await Model.findById(req.params.id).lean();
+  if (!current) return null;
+  if (!mongoose.isObjectIdOrHexString(current.category) || !mongoose.isObjectIdOrHexString(current.unit) || ['subCategory', 'brand', 'hsnCode'].some((field) => current[field] != null && !mongoose.isObjectIdOrHexString(current[field]))) throw Object.assign(new Error('Catalogue reference integrity is unavailable.'), { statusCode: 503, publicCode: 'REFERENCE_INTEGRITY_UNAVAILABLE' });
+  const expected = { _id: current._id, category: current.category, unit: current.unit, status: current.status, ...Object.fromEntries(['subCategory', 'brand', 'hsnCode'].filter((field) => field in Model.schema.paths).map((field) => [field, current[field] ?? null])) };
+  const updated = await withCatalogueGuard(req, current, (session) => Model.findOneAndUpdate(expected, { status: 'Active' }, { session, new: true, runValidators: true }));
+  if (!updated) throw Object.assign(new Error('Record changed during activation; reload and retry.'), { statusCode: 409 });
+  return updated;
+};
+
 const handlers = (key) => {
   const config = configs[key]; const { Model } = config;
   const populate = (query) => config.populate.reduce((current, path) => current.populate(path), query);
   return {
-    create: async (req, res) => { try { const data = config.sanitize(req.body); const issue = await validate(key, data); if (issue) return res.status(400).json({ success: false, message: issue }); if (await Model.exists({ [config.codeField]: data[config.codeField] })) return res.status(409).json({ success: false, message: "Code already exists" }); const created = key === 'product' && data.brand ? await withBrandGuard(req, data.brand, async (session) => (await Model.create([data], { session }))[0]) : await Model.create(data); return res.status(201).json({ success: true, data: await populate(Model.findById(created._id)).lean() }); } catch (error) { return errorResponse(res, error); } },
+    create: async (req, res) => { try { const data = config.sanitize(req.body); const issue = await validate(key, data); if (issue) return res.status(400).json({ success: false, message: issue }); if (await Model.exists({ [config.codeField]: data[config.codeField] })) return res.status(409).json({ success: false, message: "Code already exists" }); const created = await withCatalogueGuard(req, data, async (session) => (await Model.create([data], { session }))[0]); return res.status(201).json({ success: true, data: await populate(Model.findById(created._id)).lean() }); } catch (error) { return errorResponse(res, error); } },
     list: async (req, res) => { try { const page = Math.max(1, parseInt(req.query.page, 10) || 1), limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 10)), search = text(req.query.search || req.query.keyword, 120), query = {}; if (search) query.$or = [config.codeField, config.nameField, "description"].map((field) => ({ [field]: { $regex: escapeRegex(search), $options: "i" } })); if (["Active", "Inactive"].includes(req.query.status)) query.status = req.query.status; if (key === "product" && ["Raw Material", "Finished Product", "Service"].includes(req.query.productType)) query.productType = req.query.productType; const [data, totalRecords] = await Promise.all([populate(Model.find(query)).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(), Model.countDocuments(query)]); return res.json({ success: true, data, totalRecords, currentPage: page, totalPages: Math.max(1, Math.ceil(totalRecords / limit)) }); } catch (error) { return errorResponse(res, error); } },
     get: async (req, res) => { try { if (!validId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid record ID" }); const record = await populate(Model.findById(req.params.id)).lean(); return record ? res.json({ success: true, data: record }) : res.status(404).json({ success: false, message: "Record not found" }); } catch (error) { return errorResponse(res, error); } },
-    update: async (req, res) => { try { if (!validId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid record ID" }); const data = config.sanitize(req.body), issue = await validate(key, data); if (issue) return res.status(400).json({ success: false, message: issue }); if (await Model.exists({ _id: { $ne: req.params.id }, [config.codeField]: data[config.codeField] })) return res.status(409).json({ success: false, message: "Code already exists" }); const updated = key === 'product' && data.brand ? await withBrandGuard(req, data.brand, (session) => Model.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true, session })) : await Model.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true }); const record = updated ? await populate(Model.findById(updated._id)) : null; return record ? res.json({ success: true, data: record }) : res.status(404).json({ success: false, message: "Record not found" }); } catch (error) { return errorResponse(res, error); } },
+    update: async (req, res) => { try { if (!validId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid record ID" }); const data = config.sanitize(req.body), issue = await validate(key, data); if (issue) return res.status(400).json({ success: false, message: issue }); if (await Model.exists({ _id: { $ne: req.params.id }, [config.codeField]: data[config.codeField] })) return res.status(409).json({ success: false, message: "Code already exists" }); const updated = await withCatalogueGuard(req, data, (session) => Model.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true, session })); const record = updated ? await populate(Model.findById(updated._id)) : null; return record ? res.json({ success: true, data: record }) : res.status(404).json({ success: false, message: "Record not found" }); } catch (error) { return errorResponse(res, error); } },
     remove: async (req, res) => { try { if (!validId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid record ID" }); const record = await Model.findByIdAndUpdate(req.params.id, { status: "Inactive" }, { new: true }); return record ? res.json({ success: true, message: "Record deactivated", data: record }) : res.status(404).json({ success: false, message: "Record not found" }); } catch (error) { return errorResponse(res, error); } },
-    changeStatus: async (req, res) => { try { if (!validId(req.params.id) || !["Active", "Inactive"].includes(req.body.status)) return res.status(400).json({ success: false, message: "Invalid ID or status" }); const record = await Model.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true, runValidators: true }); return record ? res.json({ success: true, data: record }) : res.status(404).json({ success: false, message: "Record not found" }); } catch (error) { return errorResponse(res, error); } },
+    changeStatus: async (req, res) => { try { if (!validId(req.params.id) || !["Active", "Inactive"].includes(req.body.status)) return res.status(400).json({ success: false, message: "Invalid ID or status" }); const record = req.body.status === 'Active' ? await activateWithCatalogueGuard(req, Model) : await Model.findByIdAndUpdate(req.params.id, { status: 'Inactive' }, { new: true, runValidators: true }); return record ? res.json({ success: true, data: record }) : res.status(404).json({ success: false, message: "Record not found" }); } catch (error) { return errorResponse(res, error); } },
   };
 };
 

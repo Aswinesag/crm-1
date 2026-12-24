@@ -5,7 +5,8 @@ const Brand = require("../models/Brand");
 const Unit = require("../models/Unit");
 const HsnCode = require("../models/HsnCode");
 const Warehouse = require("../models/Warehouse");
-const { assertHardDeleteSafe, deleteUnreferencedBrand } = require('../services/referenceProtectionService');
+const { assertHardDeleteSafe, deleteUnreferencedBrand, lockCatalogueReferences } = require('../services/referenceProtectionService');
+const { lockCurrentActor } = require('../services/warehouseScopedTransfer');
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const text = (value, max) => String(value ?? "").trim().slice(0, max);
@@ -69,6 +70,41 @@ const errorResponse = (res, error) => {
   return res.status(500).json({ success: false, message: "Unable to process product setting" });
 };
 
+const createSubcategoryWithGuard = async (req, data) => {
+  let session;
+  try {
+    session = await mongoose.startSession(); let created;
+    await session.withTransaction(async () => {
+      await lockCurrentActor(req.user, req.auth?.sessionVersion, session);
+      await lockCatalogueReferences({ category: data.category }, session);
+      [created] = await SubCategory.create([data], { session });
+    });
+    return created;
+  } catch (error) {
+    if ([20, 251].includes(error?.code) || ['MongooseServerSelectionError', 'MongoServerSelectionError', 'MongoNetworkError', 'MongoNotConnectedError'].includes(error?.name) || (error?.name === 'MongooseError' && /buffering timed out/i.test(error.message))) throw Object.assign(new Error('Reference integrity requires transaction support.'), { statusCode: 503, publicCode: 'REFERENCE_INTEGRITY_UNAVAILABLE' });
+    throw error;
+  } finally { if (session) await session.endSession(); }
+};
+
+const updateSubcategoryWithGuard = async (req, data) => {
+  let session;
+  try {
+    session = await mongoose.startSession(); let updated;
+    await session.withTransaction(async () => {
+      await lockCurrentActor(req.user, req.auth?.sessionVersion, session);
+      await lockCatalogueReferences({ category: data.category }, session, { allowInactiveCategory: data.status === 'Inactive' });
+      // Do not move an existing subcategory to another category: existing
+      // products may rely on its parent and not all legacy links are known.
+      updated = await SubCategory.findOneAndUpdate({ _id: req.params.id, category: data.category, $expr: { $eq: [{ $type: '$category' }, 'objectId'] } }, data, { session, new: true, runValidators: true });
+      if (!updated && await SubCategory.exists({ _id: req.params.id }).session(session)) throw Object.assign(new Error('Subcategory parent cannot be changed without reference reconciliation.'), { statusCode: 409, publicCode: 'SUBCATEGORY_PARENT_CHANGE_BLOCKED' });
+    });
+    return updated;
+  } catch (error) {
+    if ([20, 251].includes(error?.code) || ['MongooseServerSelectionError', 'MongoServerSelectionError', 'MongoNetworkError', 'MongoNotConnectedError'].includes(error?.name) || (error?.name === 'MongooseError' && /buffering timed out/i.test(error.message))) throw Object.assign(new Error('Reference integrity requires transaction support.'), { statusCode: 503, publicCode: 'REFERENCE_INTEGRITY_UNAVAILABLE' });
+    throw error;
+  } finally { if (session) await session.endSession(); }
+};
+
 const handlers = (key) => {
   const config = configs[key];
   const { Model } = config;
@@ -80,7 +116,7 @@ const handlers = (key) => {
         const validationError = config.validate ? await config.validate(data) : null;
         if (validationError) return res.status(400).json({ success: false, message: validationError });
         if (config.duplicate && await Model.exists(config.duplicate(data, null))) return res.status(409).json({ success: false, message: "A matching record already exists" });
-        return res.status(201).json({ success: true, data: await Model.create(data) });
+        return res.status(201).json({ success: true, data: key === 'subcategory' ? await createSubcategoryWithGuard(req, data) : await Model.create(data) });
       } catch (error) { return errorResponse(res, error); }
     },
     list: async (req, res) => {
@@ -115,9 +151,15 @@ const handlers = (key) => {
         const validationError = config.validate ? await config.validate(data) : null;
         if (validationError) return res.status(400).json({ success: false, message: validationError });
         if (config.duplicate && await Model.exists(config.duplicate(data, req.params.id))) return res.status(409).json({ success: false, message: "A matching record already exists" });
-        let updateQuery = Model.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
-        if (config.populate) updateQuery = updateQuery.populate(config.populate);
-        const updated = await updateQuery;
+        let updated;
+        if (key === 'subcategory') {
+          updated = await updateSubcategoryWithGuard(req, data);
+          if (updated && config.populate) updated = await Model.findById(updated._id).populate(config.populate);
+        } else {
+          let updateQuery = Model.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
+          if (config.populate) updateQuery = updateQuery.populate(config.populate);
+          updated = await updateQuery;
+        }
         return updated ? res.json({ success: true, data: updated }) : res.status(404).json({ success: false, message: "Record not found" });
       } catch (error) { return errorResponse(res, error); }
     },

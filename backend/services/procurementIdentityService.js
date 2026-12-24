@@ -10,14 +10,16 @@ const { models } = require("./canonicalInventoryService");
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const validId = (value) => mongoose.isObjectIdOrHexString(value);
 const snapshot = (item) => ({ itemCodeSnapshot: item.productCode || item.materialCode || item.componentCode || "", itemNameSnapshot: item.productName || item.materialName || item.componentName || "", unitSnapshot: item.unit?.shortName || item.unit?.name || "" });
-const validateCanonicalLines = async (lines) => {
+const validateCanonicalLines = async (lines, session = null) => {
   if (!Array.isArray(lines) || !lines.length) throw fail("At least one canonical item line is required");
   const seen = new Set(), result = [];
   for (const line of lines) {
     if (!line || typeof line !== 'object' || Array.isArray(line) || typeof line.itemType !== 'string' || !Object.hasOwn(models, line.itemType) || !validId(line.item)) throw fail("Invalid canonical procurement item identity");
     const key = `${line.itemType}:${line.item}`;
     if (seen.has(key)) throw fail("Duplicate item lines are not allowed"); seen.add(key);
-    const item = await models[line.itemType].findById(line.item).populate("unit", "name shortName").lean();
+    let query = models[line.itemType].findById(line.item).populate("unit", "name shortName");
+    if (session) query = query.session(session);
+    const item = await query.lean();
     if (!item) throw fail("Canonical procurement item not found", 404);
     const quantity = Number(line.requestedQuantity ?? line.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0) throw fail("Requested quantity must be greater than zero");
@@ -25,9 +27,26 @@ const validateCanonicalLines = async (lines) => {
   }
   return result;
 };
+const lockProcurementItems = async (lines, session) => {
+  if (!Array.isArray(lines) || !lines.length || lines.some((line) => !line || typeof line !== 'object' || Array.isArray(line) || typeof line.itemType !== 'string' || !Object.hasOwn(models, line.itemType) || !validId(line.item))) throw fail('Invalid canonical procurement item identity');
+  const guards = lines.map((line) => ({ itemType: line.itemType, item: String(line.item).toLowerCase() })).sort((a, b) => a.itemType.localeCompare(b.itemType) || a.item.localeCompare(b.item));
+  if (new Set(guards.map((guard) => `${guard.itemType}:${guard.item}`)).size !== guards.length) throw fail('Duplicate item lines are not allowed');
+  for (const guard of guards) {
+    const item = await models[guard.itemType].findOneAndUpdate({ _id: guard.item, status: 'Active', $expr: { $eq: [{ $type: '$status' }, 'string'] } }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
+    if (!item) throw fail('Canonical procurement item is unavailable', 404);
+  }
+};
 const createRequisition = async (input, userId) => {
   const pending = input.status !== "DRAFT";
-  return PurchaseRequisition.create({ requisitionNo: input.requisitionNo || `PR-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, department: input.department, requestedBy: userId, priority: String(input.priority || "MEDIUM").toUpperCase(), requiredDate: input.requiredDate || null, justification: input.justification || "", remarks: input.remarks || "", status: pending ? "PENDING" : "DRAFT", submittedBy: pending ? userId : null, submittedAt: pending ? new Date() : null, items: await validateCanonicalLines(input.items) });
+  const session = await mongoose.startSession(); let result;
+  try {
+    await session.withTransaction(async () => {
+      await lockProcurementItems(input.items, session);
+      const items = await validateCanonicalLines(input.items, session);
+      [result] = await PurchaseRequisition.create([{ requisitionNo: input.requisitionNo || `PR-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, department: input.department, requestedBy: userId, priority: String(input.priority || "MEDIUM").toUpperCase(), requiredDate: input.requiredDate || null, justification: input.justification || "", remarks: input.remarks || "", status: pending ? "PENDING" : "DRAFT", submittedBy: pending ? userId : null, submittedAt: pending ? new Date() : null, items }], { session });
+    });
+    return result;
+  } finally { await session.endSession(); }
 };
 
 const createRFQFromPR = async (prId, input, userId) => {
@@ -35,7 +54,7 @@ const createRFQFromPR = async (prId, input, userId) => {
   const round = Number(input.sourcingRound || 1), existing = await RFQ.findOne({ sourceRequisition: prId, sourcingRound: round });
   if (existing) return { rfq: existing, alreadyCreated: true };
   const vendorIds = [...new Set((input.vendorIds || []).map(String))];
-  if (!vendorIds.length || vendorIds.some((id) => !validId(id)) || await Vendor.countDocuments({ _id: { $in: vendorIds }, status: { $ne: "BLOCKED" } }) !== vendorIds.length) throw fail("One or more selected vendors are invalid");
+  if (!vendorIds.length || vendorIds.some((id) => !validId(id)) || await Vendor.countDocuments({ _id: { $in: vendorIds }, status: 'ACTIVE', $expr: { $eq: [{ $type: '$status' }, 'string'] } }) !== vendorIds.length) throw fail("One or more selected vendors are invalid");
   const session = await mongoose.startSession(); let result;
   try { await session.withTransaction(async () => {
     const repeat = await RFQ.findOne({ sourceRequisition: prId, sourcingRound: round }).session(session); if (repeat) { result = { rfq: repeat, alreadyCreated: true }; return; }
@@ -43,14 +62,14 @@ const createRFQFromPR = async (prId, input, userId) => {
     // concurrent vendor deletion/block from committing unnoticed. Lock in a
     // stable order so overlapping RFQ requests do not invert lock ordering.
     for (const id of [...vendorIds].sort()) {
-      const vendor = await Vendor.findOneAndUpdate({ _id: id, status: { $ne: 'BLOCKED' } }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
+      const vendor = await Vendor.findOneAndUpdate({ _id: id, status: 'ACTIVE', $expr: { $eq: [{ $type: '$status' }, 'string'] } }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
       if (!vendor) throw fail('One or more selected vendors are invalid');
     }
     const pr = await PurchaseRequisition.findById(prId).session(session);
     if (!pr) throw fail("Purchase Requisition not found", 404);
     if (pr.legacyIdentity || !pr.items.length || pr.items.some((line) => !line.itemType || !line.item)) throw fail("Legacy procurement item requires migration before RFQ creation", 409);
     if (pr.status !== "APPROVED") throw fail("Only an approved Purchase Requisition can create an RFQ", 409);
-    for (const line of pr.items) if (typeof line.itemType !== 'string' || !Object.hasOwn(models, line.itemType) || !validId(line.item) || !(await models[line.itemType].exists({ _id: line.item }).session(session))) throw fail("Canonical requisition item no longer exists", 409);
+    await lockProcurementItems(pr.items, session);
     const [rfq] = await RFQ.create([{ rfqNumber: input.rfqNumber || `RFQ-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, sourceRequisition: pr._id, sourcingRound: round, vendorIds, requiredDate: input.requiredDate || pr.requiredDate, remarks: input.remarks || "", status: "DRAFT", createdBy: userId, items: pr.items.map((line) => ({ sourcePRLine: line._id, itemType: line.itemType, item: line.item, requestedQuantity: line.requestedQuantity, unitSnapshot: line.unitSnapshot, itemCodeSnapshot: line.itemCodeSnapshot, itemNameSnapshot: line.itemNameSnapshot, descriptionSnapshot: line.notes })) }], { session });
     pr.status = "RFQ_CREATED"; await pr.save({ session }); result = { rfq, alreadyCreated: false };
   }); return result; } finally { await session.endSession(); }

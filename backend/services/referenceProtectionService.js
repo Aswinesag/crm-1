@@ -41,6 +41,33 @@ const references = {
 };
 const error = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, publicCode: code });
 
+// Catalogue writers and lifecycle updates contend on these same documents.
+// HSN currently has no inactive status, so only its existence is enforced.
+// The acquisition order is shared by all callers to limit write conflicts.
+const lockCatalogueReferences = async (data, session, { allowInactiveCategory = false } = {}) => {
+  if (!session?.inTransaction()) throw error(503, 'REFERENCE_INTEGRITY_UNAVAILABLE', 'Reference integrity requires a transaction.');
+  const specs = [
+    ['brand', Brand, data.brand, true],
+    ['category', Category, data.category, true],
+    ['hsnCode', HsnCode, data.hsnCode, false],
+    ['subCategory', SubCategory, data.subCategory, true],
+    ['unit', Unit, data.unit, true],
+  ];
+  for (const [field, model, id, hasStatus] of specs) {
+    if (id == null || id === '') continue;
+    if (!mongoose.isObjectIdOrHexString(id)) throw error(400, 'INVALID_REFERENCE', 'Invalid catalogue reference.');
+    const filter = { _id: id, ...(hasStatus ? { status: field === 'category' && allowInactiveCategory ? { $in: ['Active', 'Inactive'] } : 'Active' } : {}) };
+    if (hasStatus) filter.$expr = { $eq: [{ $type: '$status' }, 'string'] };
+    if (field === 'subCategory') {
+      if (!mongoose.isObjectIdOrHexString(data.category)) throw error(400, 'INVALID_REFERENCE', 'Invalid catalogue reference.');
+      filter.category = data.category;
+      filter.$expr = { $and: [{ $eq: [{ $type: '$status' }, 'string'] }, { $eq: [{ $type: '$category' }, 'objectId'] }] };
+    }
+    const found = await model.findOneAndUpdate(filter, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
+    if (!found) throw error(404, 'REFERENCE_UNAVAILABLE', 'Catalogue reference is unavailable.');
+  }
+};
+
 // Existing reference creators do not all coordinate with deletion. Therefore
 // an empty reference scan cannot authorize deletion: a creator could race it.
 // Block uncoordinated hard deletes until every relevant writer shares a guard.
@@ -86,4 +113,4 @@ const deleteUnreferencedBrand = async (id, actor, sessionVersion) => {
     throw error(503, 'REFERENCE_INTEGRITY_UNAVAILABLE', 'Reference integrity could not be verified.');
   } finally { if (session) await session.endSession(); }
 };
-module.exports = { assertHardDeleteSafe, deleteUnreferencedBrand };
+module.exports = { assertHardDeleteSafe, deleteUnreferencedBrand, lockCatalogueReferences };
