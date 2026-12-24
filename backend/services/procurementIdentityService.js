@@ -8,14 +8,14 @@ const Warehouse = require("../models/Warehouse");
 const { models } = require("./canonicalInventoryService");
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
-const validId = (value) => mongoose.isValidObjectId(value);
+const validId = (value) => mongoose.isObjectIdOrHexString(value);
 const snapshot = (item) => ({ itemCodeSnapshot: item.productCode || item.materialCode || item.componentCode || "", itemNameSnapshot: item.productName || item.materialName || item.componentName || "", unitSnapshot: item.unit?.shortName || item.unit?.name || "" });
 const validateCanonicalLines = async (lines) => {
   if (!Array.isArray(lines) || !lines.length) throw fail("At least one canonical item line is required");
   const seen = new Set(), result = [];
   for (const line of lines) {
+    if (!line || typeof line !== 'object' || Array.isArray(line) || typeof line.itemType !== 'string' || !Object.hasOwn(models, line.itemType) || !validId(line.item)) throw fail("Invalid canonical procurement item identity");
     const key = `${line.itemType}:${line.item}`;
-    if (!models[line.itemType] || !validId(line.item)) throw fail("Invalid canonical procurement item identity");
     if (seen.has(key)) throw fail("Duplicate item lines are not allowed"); seen.add(key);
     const item = await models[line.itemType].findById(line.item).populate("unit", "name shortName").lean();
     if (!item) throw fail("Canonical procurement item not found", 404);
@@ -39,11 +39,18 @@ const createRFQFromPR = async (prId, input, userId) => {
   const session = await mongoose.startSession(); let result;
   try { await session.withTransaction(async () => {
     const repeat = await RFQ.findOne({ sourceRequisition: prId, sourcingRound: round }).session(session); if (repeat) { result = { rfq: repeat, alreadyCreated: true }; return; }
+    // A transactional write guard, not only the earlier count, prevents a
+    // concurrent vendor deletion/block from committing unnoticed. Lock in a
+    // stable order so overlapping RFQ requests do not invert lock ordering.
+    for (const id of [...vendorIds].sort()) {
+      const vendor = await Vendor.findOneAndUpdate({ _id: id, status: { $ne: 'BLOCKED' } }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
+      if (!vendor) throw fail('One or more selected vendors are invalid');
+    }
     const pr = await PurchaseRequisition.findById(prId).session(session);
     if (!pr) throw fail("Purchase Requisition not found", 404);
     if (pr.legacyIdentity || !pr.items.length || pr.items.some((line) => !line.itemType || !line.item)) throw fail("Legacy procurement item requires migration before RFQ creation", 409);
     if (pr.status !== "APPROVED") throw fail("Only an approved Purchase Requisition can create an RFQ", 409);
-    for (const line of pr.items) if (!models[line.itemType] || !(await models[line.itemType].exists({ _id: line.item }).session(session))) throw fail("Canonical requisition item no longer exists", 409);
+    for (const line of pr.items) if (typeof line.itemType !== 'string' || !Object.hasOwn(models, line.itemType) || !validId(line.item) || !(await models[line.itemType].exists({ _id: line.item }).session(session))) throw fail("Canonical requisition item no longer exists", 409);
     const [rfq] = await RFQ.create([{ rfqNumber: input.rfqNumber || `RFQ-${Date.now()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`, sourceRequisition: pr._id, sourcingRound: round, vendorIds, requiredDate: input.requiredDate || pr.requiredDate, remarks: input.remarks || "", status: "DRAFT", createdBy: userId, items: pr.items.map((line) => ({ sourcePRLine: line._id, itemType: line.itemType, item: line.item, requestedQuantity: line.requestedQuantity, unitSnapshot: line.unitSnapshot, itemCodeSnapshot: line.itemCodeSnapshot, itemNameSnapshot: line.itemNameSnapshot, descriptionSnapshot: line.notes })) }], { session });
     pr.status = "RFQ_CREATED"; await pr.save({ session }); result = { rfq, alreadyCreated: false };
   }); return result; } finally { await session.endSession(); }
@@ -72,6 +79,10 @@ const createPOFromRFQ = async (rfqId, input, userId) => {
   const session = await mongoose.startSession(); let result;
   try { await session.withTransaction(async () => {
     const repeat = await PurchaseOrder.findOne({ conversionKey }).session(session); if (repeat) { result = { purchaseOrder: repeat, alreadyCreated: true }; return; }
+    // Serialize with a concurrent warehouse deletion after the preliminary
+    // existence check; transaction retries must revalidate the reference.
+    const warehouse = await Warehouse.findOneAndUpdate({ _id: input.warehouseId }, { $inc: { __v: 1 } }, { session, new: true, timestamps: false });
+    if (!warehouse) throw fail('Warehouse not found', 404);
     const rfq = await RFQ.findById(rfqId).session(session); if (!rfq) throw fail("RFQ not found", 404);
     if (rfq.legacyIdentity || !rfq.items.length || rfq.items.some((line) => !line.itemType || !line.item)) throw fail("Legacy procurement item requires migration before Purchase Order creation", 409);
     if (!["QUOTATION_RECEIVED", "PARTIALLY_ORDERED"].includes(rfq.status)) throw fail("RFQ is not eligible for Purchase Order conversion", 409);

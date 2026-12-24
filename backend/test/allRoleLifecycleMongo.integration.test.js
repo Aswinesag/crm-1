@@ -17,6 +17,8 @@ const Warehouse = require('../models/Warehouse');
 const WarehouseMembership = require('../models/WarehouseMembership');
 const InventoryBalance = require('../models/InventoryBalance');
 const RawMaterial = require('../models/RawMaterial');
+const Vendor = require('../models/Vendor');
+const PurchaseOrder = require('../models/PurchaseOrder');
 const Category = require('../models/Category');
 const Unit = require('../models/Unit');
 const { buildRegistryFromWorkbook, ROLES, MODULES, ACTIONS, getPermissionDecision } = require('../services/rbacRegistryService');
@@ -55,6 +57,7 @@ test('real HTTP account lifecycle and socket isolation for all canonical roles',
   app.use('/api/leads', require('../routes/leads')); app.use('/api/tickets', require('../routes/tickets'));
   app.use('/api/warehouses', require('../routes/warehouseRoutes'));
   app.use('/api/inventory', require('../routes/inventoryRoutes'));
+  app.use('/api/purchase-orders', require('../routes/purchaseOrderRoutes'));
   app.use('/api/invoices', require('../routes/invoiceRoutes'));
   app.use('/api/reports', require('../routes/reports'));
   app.use('/api/product-settings', require('../routes/productSettingRoutes'));
@@ -239,6 +242,81 @@ test('real HTTP account lifecycle and socket isolation for all canonical roles',
   assert.equal((await Lead.findById(mine._id)).selectedCompany, 'FLOQ');
   assert.equal((await quoteEditOverride(true)).status, 200);
   sales.token = (await login(sales.user.email)).body.token;
+  // Product mutations return full master data. Both its own view and the
+  // related category/unit view are independently required for all variants.
+  const legacyAdmin = await User.create({ name: 'Synthetic legacy admin', email: 'legacy-admin-master@example.test', password: 'FixturePassword123', phoneNum: '000', role: 'Admin' });
+  const masterFixtures = [
+    { path: 'products', body: { productCode: 'GATE-P', productName: 'Gate product', productType: 'Finished Product', category: String(category._id), unit: String(unit._id) } },
+    { path: 'raw-materials', body: { materialCode: 'GATE-R', materialName: 'Gate raw', category: String(category._id), unit: String(unit._id) } },
+    { path: 'components', body: { componentCode: 'GATE-C', componentName: 'Gate component', category: String(category._id), unit: String(unit._id) } },
+  ];
+  for (const fixture of masterFixtures) {
+    const result = await request(`/api/${fixture.path}`, { token: root, method: 'POST', body: fixture.body });
+    assert.equal(result.status, 201, fixture.path); fixture.id = result.body.data._id;
+  }
+  const settingFixtures = [
+    { path: 'categories', body: { name: 'Gate category' } },
+    { path: 'subcategories', body: { name: 'Gate subcategory', category: String(category._id) } },
+    { path: 'brands', body: { name: 'Gate brand' } },
+    { path: 'units', body: { name: 'Gate unit', shortName: 'GU' } },
+    { path: 'hsn-codes', body: { hsnCode: '996699', gstPercentage: 12 } },
+  ];
+  for (const fixture of settingFixtures) {
+    const result = await request(`/api/product-settings/${fixture.path}`, { token: root, method: 'POST', body: fixture.body });
+    assert.equal(result.status, 201, fixture.path); fixture.id = result.body.data._id;
+  }
+  let canonicalAdminToken = created.find((entry) => entry.role === 'admin').token;
+  let legacyAdminToken = (await login(legacyAdmin.email)).body.token;
+  for (const moduleKey of ['products', 'product_categories']) {
+    const override = (value) => request('/api/auth/permissions/config/update', { token: root, method: 'POST', body: { expectedVersion: reportVersion++, roleKey: 'admin', changes: [{ moduleKey, actionKey: 'view', value }] } });
+    assert.equal((await override(false)).status, 200);
+    assert.equal((await request(`/api/${masterFixtures[0].path}`, { token: canonicalAdminToken, method: 'POST', body: masterFixtures[0].body })).status, 401);
+    assert.equal((await request(`/api/${masterFixtures[0].path}`, { token: legacyAdminToken, method: 'POST', body: masterFixtures[0].body })).status, 401);
+    canonicalAdminToken = (await login('admin@example.test')).body.token;
+    legacyAdminToken = (await login(legacyAdmin.email)).body.token;
+    for (const token of [canonicalAdminToken, legacyAdminToken]) for (const fixture of masterFixtures) {
+      for (const [method, suffix, body] of [['POST', '', fixture.body], ['PUT', `/${fixture.id}`, fixture.body], ['DELETE', `/${fixture.id}`, undefined], ['PATCH', `/${fixture.id}/status`, { status: 'Inactive' }]]) {
+        assert.equal((await request(`/api/${fixture.path}${suffix}`, { token, method, body })).status, 403, `${moduleKey} ${fixture.path} ${method}`);
+      }
+      const stillActive = await request(`/api/${fixture.path}/${fixture.id}`, { token: root }); assert.equal(stillActive.body.data.status, 'Active');
+    }
+    if (moduleKey === 'product_categories') for (const token of [canonicalAdminToken, legacyAdminToken]) for (const fixture of settingFixtures) {
+      for (const [method, suffix, body] of [['POST', '', fixture.body], ['PUT', `/${fixture.id}`, fixture.body], ['DELETE', `/${fixture.id}`, undefined]]) {
+        assert.equal((await request(`/api/product-settings/${fixture.path}${suffix}`, { token, method, body })).status, 403, `${fixture.path} ${method}`);
+      }
+      assert.equal((await request(`/api/product-settings/${fixture.path}/${fixture.id}`, { token: root })).status, 200);
+    }
+    assert.equal((await override(true)).status, 200);
+    assert.equal((await request(`/api/${masterFixtures[0].path}/${masterFixtures[0].id}`, { token: canonicalAdminToken })).status, 401);
+    canonicalAdminToken = (await login('admin@example.test')).body.token;
+    legacyAdminToken = (await login(legacyAdmin.email)).body.token;
+    for (const fixture of masterFixtures) assert.equal((await request(`/api/${fixture.path}/${fixture.id}/status`, { token: canonicalAdminToken, method: 'PATCH', body: { status: 'Active' } })).status, 200);
+  }
+  for (const fixture of masterFixtures) {
+    assert.equal((await request(`/api/${fixture.path}/${fixture.id}`, { token: legacyAdminToken, method: 'PUT', body: fixture.body })).status, 200);
+    assert.equal((await request(`/api/${fixture.path}/${fixture.id}`, { token: canonicalAdminToken, method: 'DELETE' })).status, 200);
+    assert.equal((await request(`/api/${fixture.path}/${fixture.id}/status`, { token: legacyAdminToken, method: 'PATCH', body: { status: 'Active' } })).status, 200);
+  }
+  for (const fixture of settingFixtures) {
+    assert.equal((await request(`/api/product-settings/${fixture.path}/${fixture.id}`, { token: legacyAdminToken, method: 'PUT', body: fixture.body })).status, 200);
+    assert.equal((await request(`/api/product-settings/${fixture.path}/${fixture.id}`, { token: canonicalAdminToken, method: 'DELETE' })).status, 200);
+  }
+  for (const actor of created.filter((entry) => !['admin', 'super_admin', 'inventory_store_manager'].includes(entry.role))) {
+    const fixture = masterFixtures[0];
+    assert.equal((await request(`/api/${fixture.path}/${fixture.id}/status`, { token: actor.role === 'sales_executive' ? sales.token : actor.role === 'manager' ? reportToken : actor.token, method: 'PATCH', body: { status: 'Inactive' } })).status, 403, actor.role);
+  }
+  const directVendor = await Vendor.create({ vendorCode: 'DIRECT-GATE', vendorName: 'Synthetic direct vendor', email: 'vendor@example.test' });
+  const directLine = { itemType: 'RawMaterial', item: String(item._id), quantity: 1 };
+  const directBody = { poNumber: 'DIRECT-GATE-PO', vendorId: String(directVendor._id), warehouseId: String(firstWarehouse._id), items: [directLine] };
+  const poCount = await PurchaseOrder.countDocuments();
+  for (const field of ['_id', 'sourcePR', 'sourcePRLine', 'sourceRFQ', 'sourceRFQLine', 'sourceQuotation', 'receivedQuantity']) {
+    const forged = { ...directBody, items: [{ ...directLine, [field]: field === 'receivedQuantity' ? 1 : String(new mongoose.Types.ObjectId()) }] };
+    assert.equal((await request('/api/purchase-orders', { token: root, method: 'POST', body: forged })).status, 400, field);
+  }
+  for (const badLine of [{ ...directLine, itemType: 'constructor' }, { ...directLine, item: [String(item._id)] }, { ...directLine, item: String(new mongoose.Types.ObjectId()) }]) assert.equal((await request('/api/purchase-orders', { token: root, method: 'POST', body: { ...directBody, items: [badLine] } })).status, 400);
+  assert.equal(await PurchaseOrder.countDocuments(), poCount);
+  const direct = await request('/api/purchase-orders', { token: root, method: 'POST', body: { ...directBody, status: 'APPROVED', sourceRFQ: String(new mongoose.Types.ObjectId()) } });
+  assert.equal(direct.status, 201); assert.equal(direct.body.data.status, 'DRAFT'); assert.equal(direct.body.data.sourceRFQ, null); assert.equal(direct.body.data.items[0].receivedQuantity, 0);
   assert.equal((await request(`/api/leads/${theirs._id}`, { token: sales.token, method: 'PUT', body: { name: 'forged' } })).status, 404);
   assert.equal((await Lead.findById(theirs._id)).name, 'Synthetic foreign');
   const support = created.find((item) => item.role === 'ticket_support_product_developer');

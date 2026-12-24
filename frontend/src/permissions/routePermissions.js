@@ -48,6 +48,7 @@ export function routeVisible(pathname, can, accessProfile = 'established') {
   const lower = normalizePath(pathname);
   const module = routeModule(lower);
   if (!module) return false;
+  if (module === 'products' && (!can('products', 'view') || !can('product_categories', 'view'))) return false;
   if (lower?.startsWith('/inventory/')) {
     // All existing Inventory API variants consume these shared sources,
     // including the established company-wide paths.
